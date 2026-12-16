@@ -106,3 +106,40 @@ test('釋放 Lock 前先 flush', () => {
   upsert(gas, item('a'));
   assert.deepEqual(gas.calls, ['lock', 'flush', 'release']);
 });
+
+test('已完成並歸檔的任務卡，不會被同步落後的電腦重新開啟', () => {
+  const gas = createGas();
+  upsert(gas, item('a', { status: 'done', updated_at: '2026-12-16T05:00:00Z' }));
+  gas.post({ action: 'mark_status', id: 'a', archived: true });
+  upsert(gas, item('a', { status: 'in_progress', updated_at: '2099-01-01T00:00:00Z' }));
+  assert.deepEqual([gas.rows()[0].status, gas.rows()[0].archived], ['done', 'TRUE']);
+});
+
+test('任務卡往前走時，即使時間較舊也要接受，且時間不倒退', () => {
+  const gas = createGas();
+  upsert(gas, item('a', { status: 'in_progress', updated_at: '2026-12-16T10:06:00Z' }));
+  const res = upsert(gas, item('a', { status: 'done', updated_at: '2026-12-16T10:05:00Z' }));
+  assert.equal(res.skipped, 0);
+  assert.deepEqual([gas.rows()[0].status, gas.rows()[0].updated_at], ['done', '2026-12-16T10:06:00Z']);
+});
+
+test('自動歸檔時，雲端狀態已被別台電腦更新就略過', () => {
+  const gas = createGas();
+  upsert(gas, item('a', { status: 'in_progress' }));
+  const res = gas.post({ action: 'mark_status', id: 'a', archived: true, if_status: 'waiting' });
+  assert.deepEqual([res.ok, res.skipped, gas.rows()[0].archived], [true, true, 'FALSE']);
+  gas.post({ action: 'mark_status', id: 'a', archived: true, if_status: 'in_progress' });
+  assert.equal(gas.rows()[0].archived, 'TRUE');
+});
+
+test('等不到 Lock 時回傳 JSON 錯誤，且不寫入', () => {
+  const gas = createGas({ lockAvailable: false });
+  assert.equal(upsert(gas, item('a')).error, 'LOCK_TIMEOUT');
+  assert.equal(gas.rows().length, 0);
+});
+
+test('公式前面有空白時也以純文字寫入', () => {
+  const gas = createGas();
+  upsert(gas, item('a', { source_host: '\t=1+1' }));
+  assert.equal(gas.raw.status_feed[1][6], "'\t=1+1");
+});

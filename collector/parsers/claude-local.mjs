@@ -57,7 +57,7 @@ async function readQuotas(statePath, hostName, nowMs) {
 
   const quotas = [];
   for (const spec of QUOTA_SPECS) {
-    const bucket = spec.pick(data.rate_limits || {});
+    const bucket = spec.pick(data?.rate_limits || {});
     const pct = extractRemainingPct(bucket);
     // 沒有收到時間就無法判斷新舊，不上傳
     if (pct === null || !bucket.seen_at) continue;
@@ -112,7 +112,7 @@ async function readSessions(sessionsDir, hostName, nowMs, maxAgeHours) {
       updated_at: data.updated_at,
       source_host: host,
       action_url: 'claude://',
-      task_ref: `claude_code:${sessionId}`
+      task_ref: `claude_code:${host}:${sessionId}`
     });
   }
   return { items, complete };

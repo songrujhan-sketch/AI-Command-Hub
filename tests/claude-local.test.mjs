@@ -71,8 +71,9 @@ test('多個 session 各自保留狀態；不需回覆的通知不會改成等�
 
     const statePath = path.join(home, '.ai-command-hub', 'claude-state.json');
     const res = await readClaudeLocalState(statePath, 'TEST-HOST');
+    const host = os.hostname();
     const byRef = Object.fromEntries(res.items.map((i) => [i.task_ref, i.status]));
-    assert.deepEqual(byRef, { 'claude_code:s1': 'done', 'claude_code:s2': 'in_progress', 'claude_code:s3': 'waiting' });
+    assert.deepEqual(byRef, { [`claude_code:${host}:s1`]: 'done', [`claude_code:${host}:s2`]: 'in_progress', [`claude_code:${host}:s3`]: 'waiting' });
     assert.equal(res.complete, true);
 
     const later = new Date(Date.now() + 73 * 3600000).toISOString();

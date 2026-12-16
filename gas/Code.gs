@@ -114,7 +114,7 @@ function rowToArray_(headers, obj) {
     if (v === undefined || v === null) return '';
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
     // 避免外部文字被 Sheets 當成公式執行；前置單引號代表純文字，讀回時不會出現
-    if (typeof v === 'string' && /^[=+\-@]/.test(v)) return "'" + v;
+    if (typeof v === 'string' && /^\s*[=+\-@]/.test(v)) return "'" + v;
     return v;
   });
 }
@@ -315,13 +315,16 @@ function handleUpsertStatus_(ss, items) {
       var oldMs = parseEpoch_(existing.data.updated_at);
       var newMs = parseEpoch_(updatedAt);
       var isOlder = oldMs > 0 && newMs > 0 && newMs < oldMs;
-      // 任務卡只會往前走；倒退代表那台電腦的 Drive 同步落後
-      var isBackward = isTaskCard_(taskRef) && !wasArchived &&
-        VALID_STATUSES[statusVal] < VALID_STATUSES[existing.data.status];
-      if (isOlder || isBackward) {
+      // 任務卡只會往前走，先比狀態再比時間：倒退代表那台電腦的 Drive 同步落後，
+      // 前進則一律接受，因為各電腦偵測到的時間可能比結果檔的時間還晚
+      var step = isTaskCard_(taskRef)
+        ? VALID_STATUSES[statusVal] - VALID_STATUSES[existing.data.status]
+        : 0;
+      if (step < 0 || (isOlder && !(step > 0))) {
         skipped += 1;
         continue;
       }
+      if (isOlder) updatedAt = String(existing.data.updated_at);
     }
 
     // 沒有明確指定時，狀態不變就保留使用者的歸檔
@@ -445,6 +448,10 @@ function handleMarkStatus_(ss, payload) {
     }
   }
   if (!target) return { ok: false, error: 'NOT_FOUND' };
+  // 採集器自動歸檔時帶 if_status：別台電腦已回報其他狀態，就不歸檔
+  if (payload.if_status !== undefined && payload.if_status !== target.data.status) {
+    return { ok: true, id: id, skipped: true };
+  }
 
   if (payload.status !== undefined) {
     var nextStatus = String(payload.status).trim().toLowerCase();
@@ -505,8 +512,11 @@ function doPost(e) {
 
   var action = String((payload && payload.action) || (e && e.parameter && e.parameter.action) || '').trim();
   var lock = LockService.getScriptLock();
+  // 等待時間要短於採集器與手機的 15 秒逾時
+  if (!lock.tryLock(10000)) {
+    return jsonResponse_({ ok: false, error: 'LOCK_TIMEOUT' });
+  }
   try {
-    lock.waitLock(15000);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (action === 'upsert_status') {
       var isBatch = Array.isArray(payload.items);
@@ -531,7 +541,8 @@ function doPost(e) {
   } finally {
     try {
       SpreadsheetApp.flush(); // 先確實寫入，下一台電腦取得 Lock 後才不會讀到舊資料
+    } finally {
       lock.releaseLock();
-    } catch (ignore) {}
+    }
   }
 }

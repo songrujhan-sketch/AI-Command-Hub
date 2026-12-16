@@ -12,7 +12,7 @@ import { collectAgyUsage } from './parsers/agy-usage.mjs';
 import { collectTaskQueue } from './parsers/task-queue.mjs';
 import { readClaudeLocalState } from './parsers/claude-local.mjs';
 import { collectCodexStub } from './parsers/codex-stub.mjs';
-import { planSync, commitSent, commitArchived, loadState, saveState } from './sync-state.mjs';
+import { planSync, commitSent, commitArchived, forget, loadState, saveState } from './sync-state.mjs';
 
 function parseArgs(argv) {
   const args = { dryRun: false, configPath: '' };
@@ -132,7 +132,7 @@ export async function runSync(options = {}) {
       quotas,
       items,
       changedIds: plan.toSend.map((i) => i.id),
-      archiveIds: plan.toArchive,
+      archiveIds: plan.toArchive.map((a) => a.id),
       warnings
     };
   }
@@ -148,6 +148,7 @@ export async function runSync(options = {}) {
       token: cfg.token,
       quotas
     });
+    for (const r of results.quotas.rejected || []) warnings.push(`雲端拒絕疑似含 PHI 的額度：${quotas[r.index]?.key}`);
   }
 
   let state = plan.state;
@@ -163,13 +164,23 @@ export async function runSync(options = {}) {
   }
   await saveState(cfg.syncStatePath, state);
 
-  for (const id of plan.toArchive) {
+  let archivedCount = 0;
+  for (const { id, status } of plan.toArchive) {
+    let skipped = false;
     try {
-      await postToGas(cfg.gasUrl, { action: 'mark_status', token: cfg.token, id, archived: true });
+      const res = await postToGas(cfg.gasUrl, {
+        action: 'mark_status',
+        token: cfg.token,
+        id,
+        archived: true,
+        if_status: status
+      });
+      skipped = Boolean(res.skipped);
     } catch (err) {
       if (err.code !== 'NOT_FOUND') throw err; // Sheet 上已經沒有這一列，視為完成
     }
-    state = commitArchived(state, id, nowIso);
+    state = skipped ? forget(state, id) : commitArchived(state, id, nowIso);
+    if (!skipped) archivedCount += 1;
     await saveState(cfg.syncStatePath, state);
   }
 
@@ -180,7 +191,7 @@ export async function runSync(options = {}) {
     quotasCount: quotas.length,
     itemsCount: items.length,
     sentCount: plan.toSend.length,
-    archivedCount: plan.toArchive.length,
+    archivedCount,
     results,
     warnings
   };

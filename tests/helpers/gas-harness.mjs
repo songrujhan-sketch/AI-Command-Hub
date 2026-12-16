@@ -7,7 +7,7 @@ const HEADERS = {
 };
 
 /** 用記憶體試算表執行真正的 gas/Code.gs（只用假資料）。 */
-export function createGas() {
+export function createGas({ lockAvailable = true } = {}) {
   const raw = {};
   const calls = [];
   // Google Sheets 會把開頭的單引號當成「純文字」標記，讀回時不含單引號
@@ -34,7 +34,7 @@ export function createGas() {
       getActiveSpreadsheet: () => ({ getSheetByName: (n) => sheets[n] || null }),
       flush: () => calls.push('flush')
     },
-    LockService: { getScriptLock: () => ({ waitLock: () => calls.push('lock'), releaseLock: () => calls.push('release') }) }
+    LockService: { getScriptLock: () => ({ tryLock: () => { calls.push('lock'); return lockAvailable; }, waitLock: () => { calls.push('lock'); if (!lockAvailable) throw new Error('timeout'); }, releaseLock: () => calls.push('release') }) }
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(new URL('../../gas/Code.gs', import.meta.url), 'utf8'), ctx);
