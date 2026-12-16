@@ -18,6 +18,9 @@
    - 誰可以存取：**所有人**（API 本身透過 `HUB_TOKEN` 驗證，僅持有 Token 者可讀寫）
 6. 複製產生的 **Web 應用程式網址**（`https://script.google.com/macros/s/.../exec`）。
 
+### 更新既有部署
+`gas/Code.gs` 有改動時，貼上新版並儲存，再到 **部署 → 管理部署作業 → 編輯（鉛筆）→ 版本選「新版本」→ 部署**。這樣網址不變；若改用「新增部署作業」會產生新網址，所有裝置都要重新設定。
+
 ---
 
 ## 二、設定 Windows 本機自動採集器（每台電腦約 2 分鐘）
@@ -49,6 +52,7 @@
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\collector\install-scheduler.ps1
    ```
+   > 採集器只上傳有變化的項目，紀錄存在 `%USERPROFILE%\.ai-command-hub\sync-state.json`。若手動刪了 Sheet 的列而想重新上傳，把這個檔案移走即可。
    > 如需解除安裝：`.\collector\install-scheduler.ps1 -Uninstall`
 
 ---

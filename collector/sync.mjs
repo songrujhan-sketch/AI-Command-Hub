@@ -12,6 +12,7 @@ import { collectAgyUsage } from './parsers/agy-usage.mjs';
 import { collectTaskQueue } from './parsers/task-queue.mjs';
 import { readClaudeLocalState } from './parsers/claude-local.mjs';
 import { collectCodexStub } from './parsers/codex-stub.mjs';
+import { planSync, commitSent, commitArchived, loadState, saveState } from './sync-state.mjs';
 
 function parseArgs(argv) {
   const args = { dryRun: false, configPath: '' };
@@ -37,6 +38,7 @@ async function loadConfig(configPath) {
     hostName: os.hostname(),
     taskQueueDir: process.env.AI_TASKQUEUE || '',
     claudeStatePath: path.join(os.homedir(), '.ai-command-hub', 'claude-state.json'),
+    syncStatePath: path.join(os.homedir(), '.ai-command-hub', 'sync-state.json'),
     maxDoneAgeHours: 72,
     codexEnabled: false
   };
@@ -72,7 +74,9 @@ async function postToGas(gasUrl, bodyObj) {
         throw new Error(`GAS 回傳非 JSON (HTTP ${res.status}): ${text.slice(0, 120)}`);
       }
       if (!res.ok || !json?.ok) {
-        throw new Error(`GAS 請求失敗 (${json?.error || res.status})`);
+        const err = new Error(`GAS 請求失敗 (${json?.error || res.status})`);
+        err.code = json?.error;
+        throw err;
       }
       return json;
     } catch (err) {
@@ -93,7 +97,7 @@ export async function runSync(options = {}) {
       includeCodex: Boolean(cfg.codexEnabled),
       maxDoneAgeHours: cfg.maxDoneAgeHours
     }),
-    readClaudeLocalState(cfg.claudeStatePath, hostName, nowIso),
+    readClaudeLocalState(cfg.claudeStatePath, hostName, nowIso, cfg.maxDoneAgeHours),
     collectCodexStub({ enabled: Boolean(cfg.codexEnabled) })
   ]);
 
@@ -112,6 +116,12 @@ export async function runSync(options = {}) {
   const warnings = [...taskResult.warnings];
   if (agyResult.error) warnings.push(`AGY 額度讀取異常：${agyResult.error}`);
 
+  const plan = planSync(await loadState(cfg.syncStatePath), items, {
+    seenIds: taskResult.seenIds,
+    complete: { taskq: taskResult.complete, claude: claudeResult.complete },
+    nowIso
+  });
+
   if (options.dryRun) {
     return {
       mode: 'dry-run',
@@ -121,6 +131,8 @@ export async function runSync(options = {}) {
       itemsCount: items.length,
       quotas,
       items,
+      changedIds: plan.toSend.map((i) => i.id),
+      archiveIds: plan.toArchive,
       warnings
     };
   }
@@ -137,12 +149,28 @@ export async function runSync(options = {}) {
       quotas
     });
   }
-  if (items.length > 0) {
+
+  let state = plan.state;
+  if (plan.toSend.length > 0) {
     results.status = await postToGas(cfg.gasUrl, {
       action: 'upsert_status',
       token: cfg.token,
-      items
+      items: plan.toSend
     });
+    const rejected = results.status.rejected || [];
+    for (const r of rejected) warnings.push(`雲端拒絕疑似含 PHI 的項目：${plan.toSend[r.index]?.id}`);
+    state = commitSent(state, plan.toSend, rejected);
+  }
+  await saveState(cfg.syncStatePath, state);
+
+  for (const id of plan.toArchive) {
+    try {
+      await postToGas(cfg.gasUrl, { action: 'mark_status', token: cfg.token, id, archived: true });
+    } catch (err) {
+      if (err.code !== 'NOT_FOUND') throw err; // Sheet 上已經沒有這一列，視為完成
+    }
+    state = commitArchived(state, id, nowIso);
+    await saveState(cfg.syncStatePath, state);
   }
 
   return {
@@ -151,6 +179,8 @@ export async function runSync(options = {}) {
     generatedAt: nowIso,
     quotasCount: quotas.length,
     itemsCount: items.length,
+    sentCount: plan.toSend.length,
+    archivedCount: plan.toArchive.length,
     results,
     warnings
   };

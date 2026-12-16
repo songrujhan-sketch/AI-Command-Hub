@@ -27,15 +27,16 @@ function hasValidQuotaBucket(bucket) {
 
 /**
  * 合併既有與新傳入的 rate_limits：新 session 首輪尚未帶入有效額度時，保留上次有效快照。
+ * 每個額度各自記錄收到時間 seen_at，舊快照才不會被當成最新資料。
  */
-export function mergeRateLimits(existingRl = {}, incomingRl = {}) {
+export function mergeRateLimits(existingRl = {}, incomingRl = {}, nowIso = new Date().toISOString()) {
   const prev = existingRl && typeof existingRl === 'object' ? existingRl : {};
   const next = incomingRl && typeof incomingRl === 'object' ? incomingRl : {};
   const merged = { ...prev };
 
   for (const k of TRACKED_KEYS) {
     if (hasValidQuotaBucket(next[k])) {
-      merged[k] = next[k];
+      merged[k] = { ...next[k], seen_at: nowIso };
     }
   }
   return merged;
@@ -74,7 +75,7 @@ async function main() {
   }
 
   const nowIso = new Date().toISOString();
-  const mergedRateLimits = mergeRateLimits(existing.rate_limits, payload.rate_limits);
+  const mergedRateLimits = mergeRateLimits(existing.rate_limits, payload.rate_limits, nowIso);
   const nextState = {
     ...existing,
     source_host: os.hostname(),
