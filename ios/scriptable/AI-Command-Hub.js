@@ -486,34 +486,38 @@ function buildWidget(data, cfg) {
     widget.addSpacer(7);
   }
 
-  // 1. Claude 區塊（置頂 + 暖炭棕底版）
+  // 1. 方案一預設隱藏空白 Claude 額度卡（搭配官方 Claude 小工具）；
+  //    僅當 Parameter 含 with-claude 且已有真實同步數值時才顯示暖炭棕卡
   const c5 = findQuota(data.quotas, 'claude_5h');
   const c7 = findQuota(data.quotas, 'claude_7d');
   const cDuet = findQuota(data.quotas, 'claude_duet_7d');
-  const claudeRows = [
-    { label: '目前工作階段', quota: c5 },
-    { label: '每週 · 所有模型', quota: c7 }
-  ];
-  if (cDuet && resolveUsedPct(cDuet) !== null) {
-    claudeRows.push({ label: '每週 · Duet / Fable', quota: cDuet });
+  const hasClaudeValues = resolveUsedPct(c5) !== null || resolveUsedPct(c7) !== null;
+  const showClaudeQuota = widgetParam.includes('with-claude') && hasClaudeValues;
+
+  if (showClaudeQuota) {
+    const claudeRows = [];
+    if (resolveUsedPct(c5) !== null) claudeRows.push({ label: '目前工作階段', quota: c5 });
+    if (resolveUsedPct(c7) !== null) claudeRows.push({ label: '每週 · 所有模型', quota: c7 });
+    if (resolveUsedPct(cDuet) !== null) claudeRows.push({ label: '每週 · Duet / Fable', quota: cDuet });
+
+    const claudeTime = getLatestQuotaTime([c5, c7, cDuet]);
+    const claudeStatus = claudeTime ? `更新於 ${formatShortTime(claudeTime)}` : '等待同步';
+
+    addQuotaSection(widget, {
+      glyph: '✳',
+      title: 'Claude',
+      bgHex: '#2C221E',
+      borderHex: '#D97757',
+      accentHex: '#F29E74',
+      defaultBarHex: '#3B82F6',
+      statusText: claudeStatus,
+      rows: claudeRows
+    });
+
+    widget.addSpacer(7);
   }
-  const claudeTime = getLatestQuotaTime([c5, c7, cDuet]);
-  const claudeStatus = claudeTime ? `更新於 ${formatShortTime(claudeTime)}` : '等待同步';
 
-  addQuotaSection(widget, {
-    glyph: '✳',
-    title: 'Claude',
-    bgHex: '#2C221E',
-    borderHex: '#D97757',
-    accentHex: '#F29E74',
-    defaultBarHex: '#3B82F6',
-    statusText: claudeStatus,
-    rows: claudeRows
-  });
-
-  widget.addSpacer(7);
-
-  // 2. AGY 區塊（下方 + 深海青藍底版，不含 3P 5h）
+  // 2. AGY 區塊（深海青藍底版，只顯示 Gemini 5h/7d 與 Claude/GPT 7d）
   const aG5 = findQuota(data.quotas, 'agy_gemini_5h');
   const aGw = findQuota(data.quotas, 'agy_gemini_weekly');
   const a3w = findQuota(data.quotas, 'agy_3p_weekly');
@@ -535,10 +539,16 @@ function buildWidget(data, cfg) {
     ]
   });
 
-  // 3. 下方精簡各 AI 最新紀錄（最多 2 筆，橘色等你回覆置頂）
+  // 3. 下方各 AI 最新紀錄（方案一空間充足，顯示最多 4 筆，橘色等你回覆置頂）
   if (!quotaOnly) {
-    widget.addSpacer(7);
-    const visibleItems = items.slice(0, 2);
+    widget.addSpacer(8);
+    const secTitle = widget.addText('各 AI 最新紀錄');
+    secTitle.font = Font.semiboldSystemFont(11);
+    secTitle.textColor = new Color('#CBD5E1');
+    widget.addSpacer(5);
+
+    const maxCards = showClaudeQuota ? 2 : 4;
+    const visibleItems = items.slice(0, maxCards);
     for (let i = 0; i < visibleItems.length; i += 1) {
       const item = visibleItems[i];
       const meta = statusMeta(item.status);
@@ -552,7 +562,7 @@ function buildWidget(data, cfg) {
       card.cornerRadius = 11;
       card.setPadding(6, 9, 6, 9);
 
-      addBadgeCircle(card, meta, 22);
+      addBadgeCircle(card, meta, 24);
       card.addSpacer(8);
 
       const body = card.addStack();
@@ -572,7 +582,7 @@ function buildWidget(data, cfg) {
       const sumTxt = body.addText(item.summary || '（無摘要）');
       sumTxt.font = Font.regularSystemFont(10);
       sumTxt.textColor = new Color('#E2E8F0', 0.9);
-      sumTxt.lineLimit = 1;
+      sumTxt.lineLimit = showClaudeQuota ? 1 : 2;
 
       if (i < visibleItems.length - 1) {
         widget.addSpacer(5);
