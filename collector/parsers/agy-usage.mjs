@@ -7,26 +7,20 @@ const BUCKET_MAP = {
   'gemini-5h': {
     key: 'agy_gemini_5h',
     bucket: '5h',
-    label: 'AGY Gemini (5h)',
+    label: 'Gemini · 5 小時',
     note: 'Gemini 4 Neon / Carbon / Hydrogen'
   },
   'gemini-weekly': {
     key: 'agy_gemini_weekly',
     bucket: 'weekly',
-    label: 'AGY Gemini (7d)',
+    label: 'Gemini · 每週',
     note: 'Weekly quota'
-  },
-  '3p-5h': {
-    key: 'agy_3p_5h',
-    bucket: '5h',
-    label: 'AGY Claude/GPT (5h)',
-    note: 'Claude Opus/Sonnet 5.5 on AGY'
   },
   '3p-weekly': {
     key: 'agy_3p_weekly',
     bucket: 'weekly',
-    label: 'AGY Claude/GPT (7d)',
-    note: 'Weekly quota'
+    label: 'Claude/GPT · 每週',
+    note: 'Claude Opus/Sonnet 5.5 on AGY'
   }
 };
 

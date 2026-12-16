@@ -52,10 +52,10 @@ const DEMO_DATA = {
       key: 'claude_5h',
       provider: 'claude',
       bucket: '5h',
-      label: 'Claude (5h)',
-      remaining_pct: 82,
-      reset_at: new Date(Date.now() + 3.5 * 3600000).toISOString(),
-      updated_at: new Date(Date.now() - 15 * 60000).toISOString(),
+      label: '目前工作階段',
+      remaining_pct: 18,
+      reset_at: new Date(Date.now() + 2 * 3600000).toISOString(),
+      updated_at: new Date(Date.now() - 10 * 60000).toISOString(),
       source_host: 'PC-1',
       stale: false
     },
@@ -63,10 +63,10 @@ const DEMO_DATA = {
       key: 'claude_7d',
       provider: 'claude',
       bucket: 'weekly',
-      label: 'Claude (7d)',
+      label: '每週 · 所有模型',
       remaining_pct: 64,
-      reset_at: new Date(Date.now() + 72 * 3600000).toISOString(),
-      updated_at: new Date(Date.now() - 15 * 60000).toISOString(),
+      reset_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+      updated_at: new Date(Date.now() - 10 * 60000).toISOString(),
       source_host: 'PC-1',
       stale: false
     },
@@ -74,9 +74,20 @@ const DEMO_DATA = {
       key: 'agy_gemini_5h',
       provider: 'agy',
       bucket: '5h',
-      label: 'AGY Gemini (5h)',
-      remaining_pct: 98,
-      reset_at: new Date(Date.now() + 4.8 * 3600000).toISOString(),
+      label: 'Gemini · 5 小時',
+      remaining_pct: 84,
+      reset_at: new Date(Date.now() + 3 * 3600000).toISOString(),
+      updated_at: new Date(Date.now() - 5 * 60000).toISOString(),
+      source_host: 'PC-1',
+      stale: false
+    },
+    {
+      key: 'agy_gemini_weekly',
+      provider: 'agy',
+      bucket: 'weekly',
+      label: 'Gemini · 每週',
+      remaining_pct: 75,
+      reset_at: new Date(Date.now() + 4 * 86400000).toISOString(),
       updated_at: new Date(Date.now() - 5 * 60000).toISOString(),
       source_host: 'PC-1',
       stale: false
@@ -85,9 +96,9 @@ const DEMO_DATA = {
       key: 'agy_3p_weekly',
       provider: 'agy',
       bucket: 'weekly',
-      label: 'AGY Claude/GPT (7d)',
+      label: 'Claude/GPT · 每週',
       remaining_pct: 56,
-      reset_at: new Date(Date.now() + 83 * 3600000).toISOString(),
+      reset_at: new Date(Date.now() + 3 * 86400000).toISOString(),
       updated_at: new Date(Date.now() - 5 * 60000).toISOString(),
       source_host: 'PC-1',
       stale: false
@@ -142,18 +153,36 @@ function isSafeScheme(url) {
   return /^(https?:|claude:|googlegemini:)/i.test(String(url).trim());
 }
 
-function formatCountdown(isoStr) {
-  if (!isoStr) return '滿額待機';
-  const diff = Date.parse(isoStr) - Date.now();
-  if (Number.isNaN(diff)) return '--';
-  if (diff <= 0) return '即將重置';
-  const mins = Math.floor(diff / 60000);
-  const days = Math.floor(mins / 1440);
-  const hours = Math.floor((mins % 1440) / 60);
-  const remMins = mins % 60;
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${remMins}m`;
-  return `${remMins}m`;
+function formatResetLabel(isoStr, remainingPct) {
+  if (!isoStr) return remainingPct === 100 ? '滿額待機' : '尚未同步';
+  const targetMs = Date.parse(isoStr);
+  if (Number.isNaN(targetMs)) return '--';
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= 0) return '即將重設';
+  const hours = Math.round(diffMs / 3600000);
+  if (hours < 1) {
+    const mins = Math.max(1, Math.round(diffMs / 60000));
+    return `${mins} 分鐘後重設`;
+  }
+  if (hours < 24) return `${hours} 小時後重設`;
+  const d = new Date(targetMs);
+  return `${d.getMonth() + 1}月${d.getDate()}日重設`;
+}
+
+function resolveUsedPct(quota) {
+  if (!quota || quota.remaining_pct === null || quota.remaining_pct === undefined || quota.remaining_pct === '') {
+    return null;
+  }
+  const rem = Number(quota.remaining_pct);
+  if (Number.isNaN(rem)) return null;
+  return Math.max(0, Math.min(100, Math.round(100 - rem)));
+}
+
+function usedBarColorVar(usedPct, defaultColor, stale) {
+  if (stale || usedPct === null) return 'var(--dim)';
+  if (usedPct >= 80) return '#ef4444';
+  if (usedPct >= 55) return '#f59e0b';
+  return defaultColor;
 }
 
 function formatShortDateTime(isoStr) {
@@ -165,13 +194,6 @@ function formatShortDateTime(isoStr) {
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `${m}/${day} ${hh}:${mm}`;
-}
-
-function quotaColorVar(pct, stale) {
-  if (stale || pct === null || pct === undefined) return 'var(--dim)';
-  if (pct < 20) return 'var(--danger)';
-  if (pct < 45) return 'var(--warn)';
-  return 'var(--ok)';
 }
 
 function statusDisplay(status) {
@@ -281,54 +303,114 @@ function render() {
   renderFeed(data.items || [], data.config || []);
 }
 
-function renderQuotas(quotas) {
-  const grid = document.getElementById('quotaGrid');
-  grid.replaceChildren();
+function buildQuotaGroupCard(opts, quotas) {
+  const card = document.createElement('div');
+  card.className = `quota-group ${opts.className}`;
 
-  if (quotas.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'empty-state';
-    empty.textContent = '尚無額度快照，請等待電腦排程同步。';
-    grid.appendChild(empty);
-    return;
-  }
+  const head = document.createElement('div');
+  head.className = 'quota-group-head';
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'quota-group-title';
+  const glyph = document.createElement('span');
+  glyph.className = opts.glyphClass;
+  glyph.textContent = opts.glyph;
+  const titleTxt = document.createElement('span');
+  titleTxt.textContent = opts.title;
+  titleWrap.append(glyph, titleTxt);
 
-  for (const q of quotas) {
-    const pct = q.remaining_pct;
-    const color = quotaColorVar(pct, q.stale);
-    const card = document.createElement('div');
-    card.className = `quota-card${q.stale ? ' stale' : ''}`;
+  const latestRow = quotas.reduce((best, q) => {
+    if (!q?.updated_at) return best;
+    return !best || Date.parse(q.updated_at) > Date.parse(best.updated_at) ? q : best;
+  }, null);
+  const meta = document.createElement('span');
+  meta.className = 'quota-group-meta';
+  meta.textContent = latestRow
+    ? `${latestRow.stale ? '快照 ' : '更新於 '}${formatShortDateTime(latestRow.updated_at)} · ${latestRow.source_host || '--'}`
+    : '等待本機同步';
+  head.append(titleWrap, meta);
+
+  const rowsWrap = document.createElement('div');
+  rowsWrap.className = 'quota-rows';
+
+  for (const spec of opts.rows) {
+    const q = quotas.find((item) => item.key === spec.key) || null;
+    const usedPct = resolveUsedPct(q);
+    if (spec.optional && usedPct === null) continue;
+
+    const stale = Boolean(q && q.stale);
+    const row = document.createElement('div');
+    row.className = `quota-row${stale ? ' stale' : ''}`;
 
     const top = document.createElement('div');
-    top.className = 'quota-top';
+    top.className = 'quota-row-top';
     const label = document.createElement('span');
     label.className = 'quota-label';
-    label.textContent = q.label || q.key;
-    const pctEl = document.createElement('span');
-    pctEl.className = 'quota-pct';
-    pctEl.style.color = color;
-    pctEl.textContent = pct !== null && pct !== undefined ? `${pct}%` : '--';
-    top.append(label, pctEl);
+    label.textContent = spec.label;
+
+    const right = document.createElement('span');
+    right.className = 'quota-meta-right';
+    const resetStr = q ? formatResetLabel(q.reset_at, q.remaining_pct) : '尚未同步';
+    right.textContent = usedPct !== null
+      ? `${resetStr} · 已用 ${usedPct}%`
+      : `${resetStr} · --`;
+    top.append(label, right);
 
     const track = document.createElement('div');
     track.className = 'progress-track';
     const fill = document.createElement('div');
     fill.className = 'progress-fill';
-    fill.style.width = `${pct !== null && pct !== undefined ? Math.max(0, Math.min(100, pct)) : 0}%`;
-    fill.style.background = color;
+    fill.style.width = `${usedPct !== null ? usedPct : 0}%`;
+    fill.style.background = usedBarColorVar(usedPct, opts.defaultBarColor, stale);
     track.appendChild(fill);
 
-    const foot = document.createElement('div');
-    foot.className = 'quota-foot';
-    const resetSpan = document.createElement('span');
-    resetSpan.textContent = `重置 ${formatCountdown(q.reset_at)}`;
-    const hostSpan = document.createElement('span');
-    hostSpan.textContent = `${q.stale ? '快照 ' : ''}${q.source_host || '--'}`;
-    foot.append(resetSpan, hostSpan);
-
-    card.append(top, track, foot);
-    grid.appendChild(card);
+    row.append(top, track);
+    rowsWrap.appendChild(row);
   }
+
+  card.append(head, rowsWrap);
+  return card;
+}
+
+function renderQuotas(quotas) {
+  const wrap = document.getElementById('quotaGrid');
+  wrap.replaceChildren();
+
+  const filtered = (quotas || []).filter((q) => q && q.key !== 'agy_3p_5h');
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = '尚無額度快照，請等待電腦排程同步。';
+    wrap.appendChild(empty);
+    return;
+  }
+
+  const claudeCard = buildQuotaGroupCard({
+    className: 'quota-group-claude',
+    glyph: '✳',
+    glyphClass: 'quota-glyph-claude',
+    title: 'Claude',
+    defaultBarColor: '#3b82f6',
+    rows: [
+      { key: 'claude_5h', label: '目前工作階段' },
+      { key: 'claude_7d', label: '每週 · 所有模型' },
+      { key: 'claude_duet_7d', label: '每週 · Duet / Fable', optional: true }
+    ]
+  }, filtered.filter((q) => q.provider === 'claude'));
+
+  const agyCard = buildQuotaGroupCard({
+    className: 'quota-group-agy',
+    glyph: '◈',
+    glyphClass: 'quota-glyph-agy',
+    title: 'AGY',
+    defaultBarColor: '#38bdf8',
+    rows: [
+      { key: 'agy_gemini_5h', label: 'Gemini · 5 小時' },
+      { key: 'agy_gemini_weekly', label: 'Gemini · 每週' },
+      { key: 'agy_3p_weekly', label: 'Claude/GPT · 每週' }
+    ]
+  }, filtered.filter((q) => q.provider === 'agy'));
+
+  wrap.append(claudeCard, agyCard);
 }
 
 function renderAiFilters(configList) {
