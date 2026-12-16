@@ -62,18 +62,11 @@
    - 點右上角 ⚙ → 填入 `gasUrl`、`HUB_TOKEN`，取消勾選「Demo 展示模式」並儲存。
    - 按 Safari 分享鈕 → **加入主畫面**，即可當作原生 App 使用。
 
-### B. 設定 Scriptable Large Widget（零 Claude 額度消耗）
+### B. 設定 Scriptable Large Widget（零 Claude 額度消耗，免手動建檔）
 1. iPhone 安裝免費 App **Scriptable**。
-2. 於 **檔案 App → iCloud Drive → Scriptable** 資料夾內，建立文字檔 `ai-command-hub-config.json`：
-   ```json
-   {
-     "gasUrl": "https://script.google.com/macros/s/<YOUR_DEPLOYMENT_ID>/exec",
-     "token": "<YOUR_HUB_TOKEN>",
-     "pwaUrl": "https://<YOUR_GITHUB_USER>.github.io/AI-Command-Hub/web/"
-   }
-   ```
-3. 在 Scriptable App 新增腳本，貼上 [`ios/scriptable/AI-Command-Hub.js`](../ios/scriptable/AI-Command-Hub.js) 的完整內容，命名為 `AI Command Hub`。
-4. 回到 iPhone 主畫面 → 長按空白處 → 左上角 **＋** → 選 **Scriptable** → 選 **大型（Large）** → 點小工具設定 → Script 選 `AI Command Hub`。
+2. 在 Scriptable App 點右上角 **＋** 新增腳本，貼上 [`ios/scriptable/AI-Command-Hub.js`](../ios/scriptable/AI-Command-Hub.js) 的完整內容，命名為 `AI Command Hub`。
+3. 直接點右下角 **`▶`** 執行，會自動跳出「AI Command Hub 連線設定」視窗：依序貼入你的 GAS Web App 網址（`/exec` 結尾）、`HUB_TOKEN` 與 PWA 網址，按 **「儲存並預覽」**（腳本會自動幫你把設定存到 Scriptable 資料夾內，之後隨時按 `▶` 也可選擇修改）。
+4. 回到 iPhone 主畫面 → 長按空白處 → 左上角 **＋** → 選 **Scriptable** → 選 **大型（Large）** → 點小工具設定 → Script 選 `AI Command Hub`、`When Interacting` 選 `Open URL`。
 
 ### C. 混用 Claude 原生 Widget（選配）
 若你仍想體驗 Claude App 內建的桌面 Widget（需 iOS 26.4+ 與 Pro/Max/Ultra），可直接參考 [`docs/CLAUDE_WIDGET_PROMPT.md`](./CLAUDE_WIDGET_PROMPT.md)。
