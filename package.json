@@ -1,0 +1,14 @@
+{
+  "name": "ai-command-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cross-device AI status and quota monitoring hub (Google Sheets + Apps Script + Windows Node collector + iOS Scriptable & Mobile PWA)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "sync:dry": "node collector/sync.mjs --dry-run"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
