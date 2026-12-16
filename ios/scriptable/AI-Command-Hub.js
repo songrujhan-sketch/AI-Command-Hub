@@ -20,7 +20,9 @@ const INLINE_CONFIG = {
 
 function getFileManager() {
   try {
-    return FileManager.iCloud();
+    const icloud = FileManager.iCloud();
+    icloud.documentsDirectory();
+    return icloud;
   } catch {
     return FileManager.local();
   }
@@ -33,8 +35,12 @@ async function loadConfig(fm) {
     return { ...INLINE_CONFIG };
   }
   try {
-    if (fm.isFileStoredIniCloud(cfgPath) && !fm.isFileDownloaded(cfgPath)) {
-      await fm.downloadFileFromiCloud(cfgPath);
+    try {
+      if (fm.isFileStoredIniCloud(cfgPath) && !fm.isFileDownloaded(cfgPath)) {
+        await fm.downloadFileFromiCloud(cfgPath);
+      }
+    } catch {
+      // 本機 FileManager.local() 不需處理 iCloud 下載
     }
     const parsed = JSON.parse(fm.readString(cfgPath));
     return {
@@ -113,7 +119,7 @@ async function fetchDashboard(cfg, fm) {
           ai_id: 'claude',
           display_name: 'Claude',
           status: 'waiting',
-          summary: '請先在 iCloud/Scriptable/ai-command-hub-config.json 填入連線設定',
+          summary: '請在 Scriptable 按 ▶ 填入連線設定',
           updated_at: new Date().toISOString()
         },
         {
@@ -142,6 +148,7 @@ async function fetchDashboard(cfg, fm) {
 
   const sep = cfg.gasUrl.includes('?') ? '&' : '?';
   const url = `${cfg.gasUrl}${sep}action=dashboard&token=${encodeURIComponent(cfg.token)}`;
+  let apiError = '';
   try {
     const req = new Request(url);
     req.timeoutInterval = 12;
@@ -150,15 +157,16 @@ async function fetchDashboard(cfg, fm) {
       saveCache(fm, data);
       return data;
     }
-  } catch {
-    // 網路失敗時改讀快取
+    apiError = data && data.error ? String(data.error) : 'API 回傳異常';
+  } catch (err) {
+    apiError = err && err.message ? String(err.message) : '網路連線逾時';
   }
 
   const cached = loadCache(fm);
   if (cached) {
     return { ...cached, isCached: true };
   }
-  return null;
+  return { ok: false, error: apiError || '無法連線' };
 }
 
 function formatShortDate(isoStr) {
@@ -181,12 +189,12 @@ function formatShortTime(isoStr) {
 
 function statusMeta(status) {
   if (status === 'waiting') {
-    return { label: '等你回覆', symbol: 'bell.fill', bg: new Color('#F29E74'), fg: new Color('#161B26') };
+    return { label: '等你回覆', symbol: 'bell.fill', fallbackText: '!', bg: new Color('#F29E74'), fg: new Color('#161B26') };
   }
   if (status === 'in_progress') {
-    return { label: '進行中', symbol: 'arrow.triangle.2.circlepath', bg: new Color('#6FB1FC'), fg: new Color('#101724') };
+    return { label: '進行中', symbol: 'arrow.triangle.2.circlepath', fallbackText: '↻', bg: new Color('#6FB1FC'), fg: new Color('#101724') };
   }
-  return { label: '已完成', symbol: 'checkmark', bg: new Color('#586577', 0.85), fg: new Color('#F1F5F9') };
+  return { label: '已完成', symbol: 'checkmark', fallbackText: '✓', bg: new Color('#586577', 0.85), fg: new Color('#F1F5F9') };
 }
 
 function findQuota(quotas, key) {
@@ -227,8 +235,10 @@ function addQuotaCard(parent, title, leftLabel, leftQuota, rightLabel, rightQuot
   lineRow.layoutHorizontally();
   lineRow.centerAlignContent();
 
-  const lPct = leftQuota && leftQuota.remaining_pct !== null ? `${leftQuota.remaining_pct}%` : '--';
-  const rPct = rightQuota && rightQuota.remaining_pct !== null ? `${rightQuota.remaining_pct}%` : '--';
+  const lValid = leftQuota && leftQuota.remaining_pct !== null && leftQuota.remaining_pct !== undefined;
+  const rValid = rightQuota && rightQuota.remaining_pct !== null && rightQuota.remaining_pct !== undefined;
+  const lPct = lValid ? `${leftQuota.remaining_pct}%` : '--';
+  const rPct = rValid ? `${rightQuota.remaining_pct}%` : '--';
 
   const lTxt = lineRow.addText(`${leftLabel} ${lPct}`);
   lTxt.font = Font.boldSystemFont(11);
@@ -267,12 +277,37 @@ function addBadgeCircle(parent, meta, size = 24) {
   circle.backgroundColor = meta.bg;
   circle.centerAlignContent();
   circle.addSpacer();
-  const sym = SFSymbol.named(meta.symbol);
-  sym.applyFont(Font.semiboldSystemFont(Math.round(size * 0.48)));
-  const img = circle.addImage(sym.image);
-  img.imageSize = new Size(Math.round(size * 0.52), Math.round(size * 0.52));
-  img.tintColor = meta.fg;
+  const sym = typeof SFSymbol !== 'undefined' ? SFSymbol.named(meta.symbol) : null;
+  if (sym && sym.image) {
+    sym.applyFont(Font.semiboldSystemFont(Math.round(size * 0.48)));
+    const img = circle.addImage(sym.image);
+    img.imageSize = new Size(Math.round(size * 0.52), Math.round(size * 0.52));
+    img.tintColor = meta.fg;
+  } else {
+    const txt = circle.addText(meta.fallbackText || '•');
+    txt.font = Font.boldSystemFont(Math.round(size * 0.5));
+    txt.textColor = meta.fg;
+  }
   circle.addSpacer();
+}
+
+function buildDisplayItems(data) {
+  const combined = [];
+  const seen = new Set();
+  const pushUnique = (list) => {
+    for (const it of list || []) {
+      if (!it) continue;
+      const key = it.id || `${it.ai_id || ''}::${it.summary || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      combined.push(it);
+    }
+  };
+  pushUnique(data.latest_per_ai);
+  if (combined.length < 3) {
+    pushUnique(data.items);
+  }
+  return combined;
 }
 
 function buildWidget(data, cfg) {
@@ -284,21 +319,26 @@ function buildWidget(data, cfg) {
   grad.endPoint = new Point(1, 1);
   widget.backgroundGradient = grad;
   widget.setPadding(14, 14, 12, 14);
+  widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
   if (cfg.pwaUrl) {
     widget.url = cfg.pwaUrl;
   }
 
-  if (!data) {
-    const err = widget.addText('AI Command Hub 暫時無法連線');
-    err.font = Font.semiboldSystemFont(14);
-    err.textColor = Color.white();
+  if (!data || data.ok === false) {
+    const errTitle = widget.addText('AI Command Hub 暫時無法連線');
+    errTitle.font = Font.semiboldSystemFont(14);
+    errTitle.textColor = Color.white();
+    if (data && data.error) {
+      widget.addSpacer(6);
+      const errDetail = widget.addText(`原因：${data.error}`);
+      errDetail.font = Font.regularSystemFont(12);
+      errDetail.textColor = new Color('#FCA5A5');
+    }
     return widget;
   }
 
   const counts = data.counts || { waiting: 0, in_progress: 0, done: 0 };
-  const items = (data.latest_per_ai && data.latest_per_ai.length > 0)
-    ? data.latest_per_ai
-    : (data.items || []);
+  const items = buildDisplayItems(data);
 
   // 頂部標題列
   const header = widget.addStack();
