@@ -1,66 +1,82 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readClaudeLocalState } from '../collector/parsers/claude-local.mjs';
 import { mergeRateLimits } from '../collector/claude-hooks/statusline-hook.mjs';
 
-test('claude-state.json 不存在時安靜回傳空資料', async () => {
+const HOOK = fileURLToPath(new URL('../collector/claude-hooks/notify-hook.mjs', import.meta.url));
+const NOW = '2026-12-16T12:00:00.000Z';
+
+async function withTmp(fn) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-hub-cl-'));
+  try {
+    await fn(dir);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('狀態檔不存在時安靜回傳空資料，且標記為不完整', async () => {
   const res = await readClaudeLocalState('Z:\\nonexistent\\claude-state.json', 'TEST-HOST');
-  assert.deepEqual(res, { quotas: [], items: [] });
+  assert.deepEqual(res, { quotas: [], items: [], complete: false });
 });
 
-test('正確解析 Claude Code statusLine 額度與對話狀態', async () => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-hub-cl-'));
-  const statePath = path.join(tmpDir, 'claude-state.json');
-  try {
+test('額度使用各自的收到時間，略過已過重置時間或來源時間不明的額度', async () => {
+  await withTmp(async (dir) => {
+    const statePath = path.join(dir, 'claude-state.json');
     await fs.writeFile(statePath, JSON.stringify({
-      source_host: 'TEST-HOST',
-      updated_at: '2026-12-16T11:20:00+08:00',
+      updated_at: NOW,
       rate_limits: {
-        five_hour: { used_percentage: 18.4, resets_at: 1797400000 },
-        seven_day: { used_percentage: 35.0, resets_at: '2026-12-21T00:00:00Z' },
-        seven_day_fable: { used_percentage: 57.0, resets_at: '2026-12-23T00:00:00Z' }
-      },
-      latest_status: {
-        session_id: 'sess-001',
-        status: 'waiting',
-        summary: '等待確認是否合併設定',
-        updated_at: '2026-12-16T11:20:00+08:00'
+        five_hour: { used_percentage: 90, resets_at: '2026-12-16T11:00:00Z', seen_at: '2026-12-16T08:00:00Z' },
+        seven_day: { used_percentage: 35, resets_at: '2026-12-21T00:00:00Z', seen_at: '2026-12-16T08:00:00Z' },
+        seven_day_fable: { used_percentage: 57, resets_at: '2026-12-23T00:00:00Z' }
       }
     }));
-
-    const res = await readClaudeLocalState(statePath, 'TEST-HOST');
-    assert.equal(res.quotas.length, 3);
-    assert.equal(res.quotas[0].key, 'claude_5h');
-    assert.equal(res.quotas[0].remaining_pct, 82);
-    assert.equal(res.quotas[1].key, 'claude_7d');
-    assert.equal(res.quotas[1].remaining_pct, 65);
-    assert.equal(res.quotas[2].key, 'claude_duet_7d');
-    assert.equal(res.quotas[2].remaining_pct, 43);
-
-    assert.equal(res.items.length, 1);
-    assert.equal(res.items[0].ai_id, 'claude');
-    assert.equal(res.items[0].status, 'waiting');
-  } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  }
+    const { quotas } = await readClaudeLocalState(statePath, 'TEST-HOST', NOW);
+    assert.deepEqual(quotas.map((q) => [q.key, q.remaining_pct, q.updated_at]), [['claude_7d', 65, '2026-12-16T08:00:00Z']]);
+  });
 });
 
-test('mergeRateLimits 收到空物件時保留既有有效額度（含 Fable/Duet），收到新數值時覆寫', () => {
+test('mergeRateLimits 保留舊額度的收到時間，只更新新收到的', () => {
   const existing = {
-    five_hour: { used_percentage: 22, resets_at: 1797400000 },
-    seven_day: { used_percentage: 40, resets_at: 1797800000 },
-    seven_day_fable: { used_percentage: 57, resets_at: 1797900000 }
+    five_hour: { used_percentage: 22, resets_at: 1797400000, seen_at: 'old' },
+    seven_day: { used_percentage: 40, resets_at: 1797800000, seen_at: 'old' }
   };
+  assert.deepEqual(mergeRateLimits(existing, {}, NOW), existing);
+  const merged = mergeRateLimits(existing, { five_hour: { used_percentage: 35, resets_at: 1797403600 } }, NOW);
+  assert.deepEqual([merged.five_hour.used_percentage, merged.five_hour.seen_at], [35, NOW]);
+  assert.deepEqual(merged.seven_day, existing.seven_day);
+});
 
-  assert.deepEqual(mergeRateLimits(existing, {}), existing);
+test('多個 session 各自保留狀態；不需回覆的通知不會改成等你回覆', async () => {
+  await withTmp(async (home) => {
+    const fire = (event, payload) => {
+      const r = spawnSync(process.execPath, [HOOK, '--event', event], {
+        input: JSON.stringify({ cwd: 'C:/x/demo', ...payload }),
+        env: { ...process.env, USERPROFILE: home, HOME: home }
+      });
+      assert.equal(r.status, 0);
+      assert.equal(r.stdout.toString(), '');
+    };
+    fire('prompt', { session_id: 's1' });
+    fire('stop', { session_id: 's1' });
+    fire('prompt', { session_id: 's2' });
+    fire('notification', { session_id: 's1', notification_type: 'idle_prompt', message: 'idle' });
+    fire('notification', { session_id: 's1', notification_type: 'auth_success', message: 'ok' });
+    fire('notification', { session_id: 's3', notification_type: 'permission_prompt', message: '需要權限' });
 
-  const partial = mergeRateLimits(existing, {
-    five_hour: { used_percentage: 35, resets_at: 1797403600 }
+    const statePath = path.join(home, '.ai-command-hub', 'claude-state.json');
+    const res = await readClaudeLocalState(statePath, 'TEST-HOST');
+    const host = os.hostname();
+    const byRef = Object.fromEntries(res.items.map((i) => [i.task_ref, i.status]));
+    assert.deepEqual(byRef, { [`claude_code:${host}:s1`]: 'done', [`claude_code:${host}:s2`]: 'in_progress', [`claude_code:${host}:s3`]: 'waiting' });
+    assert.equal(res.complete, true);
+
+    const later = new Date(Date.now() + 73 * 3600000).toISOString();
+    assert.equal((await readClaudeLocalState(statePath, 'TEST-HOST', later)).items.length, 0);
   });
-  assert.equal(partial.five_hour.used_percentage, 35);
-  assert.equal(partial.seven_day.used_percentage, 40);
-  assert.equal(partial.seven_day_fable.used_percentage, 57);
 });

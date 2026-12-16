@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 /**
  * Claude Code 官方 Stop / Notification / UserPromptSubmit Hook 腳本
- * 更新 %USERPROFILE%\.ai-command-hub\claude-state.json 的對話狀態（含 PHI 過濾）。
+ * 更新 %USERPROFILE%\.ai-command-hub\claude-sessions\<session_id>.json（含 PHI 過濾）。
+ * 每個對話各用一個檔案，多個對話同時進行才不會互相覆蓋。
  * 用法：node notify-hook.mjs --event notification|stop|prompt
  */
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { sanitizeSummary } from '../phi-guard.mjs';
+
+// 只有這些通知需要使用者處理；idle_prompt、auth_success 等不算「等你回覆」
+const WAITING_NOTIFICATIONS = ['permission_prompt', 'elicitation_dialog', 'agent_needs_input'];
 
 function parseEventArg() {
   const idx = process.argv.indexOf('--event');
@@ -38,14 +42,9 @@ async function main() {
     }
   }
 
-  const baseDir = path.join(os.homedir(), '.ai-command-hub');
-  const statePath = path.join(baseDir, 'claude-state.json');
-
-  let existing = {};
-  try {
-    existing = JSON.parse(await fs.readFile(statePath, 'utf8'));
-  } catch {
-    existing = {};
+  const notificationType = hookPayload.notification_type;
+  if (eventType === 'notification' && notificationType && !WAITING_NOTIFICATIONS.includes(notificationType)) {
+    return;
   }
 
   const cwdName = hookPayload.cwd ? path.basename(hookPayload.cwd) : 'Claude Code';
@@ -63,23 +62,15 @@ async function main() {
     defaultMsg = hookPayload.message || `${cwdName} 需要你的確認或輸入`;
   }
 
-  const safeSummary = sanitizeSummary(defaultMsg, 100) || `${cwdName} 狀態更新（詳細內容已依隱私規則略過）`;
-  const nowIso = new Date().toISOString();
-
-  const nextState = {
-    ...existing,
+  const sessionId = String(hookPayload.session_id || 'local').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const sessionsDir = path.join(os.homedir(), '.ai-command-hub', 'claude-sessions');
+  await fs.mkdir(sessionsDir, { recursive: true });
+  await fs.writeFile(path.join(sessionsDir, `${sessionId}.json`), JSON.stringify({
     source_host: os.hostname(),
-    updated_at: nowIso,
-    latest_status: {
-      session_id: hookPayload.session_id || existing.session_id || 'local',
-      status,
-      summary: safeSummary,
-      updated_at: nowIso
-    }
-  };
-
-  await fs.mkdir(baseDir, { recursive: true });
-  await fs.writeFile(statePath, JSON.stringify(nextState, null, 2), 'utf8');
+    status,
+    summary: sanitizeSummary(defaultMsg, 100) || 'Claude 狀態更新（詳細內容已依隱私規則略過）',
+    updated_at: new Date().toISOString()
+  }, null, 2), 'utf8');
 }
 
 main().catch(() => {

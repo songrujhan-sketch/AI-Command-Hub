@@ -46,19 +46,29 @@ function parseEpoch_(isoStr) {
 }
 
 /**
- * PHI（病人識別資料）防呆檢測：命中台灣身分證字號或病歷號等敏感詞彙即拒絕寫入。
+ * PHI（病人識別資料）防呆檢測：命中即拒絕寫入。
+ * 規則與 collector/phi-guard.mjs 相同，修改時兩邊一起改（tests/phi-guard.test.mjs 會比對）。
+ * 純姓名無法用格式判斷，這裡只是第二道防線。
  */
 function containsSuspectedPhi(text) {
   if (!text) return false;
-  var s = String(text);
-  if (/[A-Z][12]\d{8}/i.test(s)) return true;
-  if (/(病歷號|身分證|出生年月日|檢查單號|Chart\s*No\.?|Patient\s*Name|\bMRN\b|\bDOB\b)/i.test(s)) {
-    return true;
-  }
-  if (/(patient|pt|病患|病人|個案)[^\d]{0,12}\d{7,10}/i.test(s)) {
-    return true;
-  }
-  return false;
+  // 全形轉半形；UUID（Claude session id）是隨機值，先排除以免誤判
+  var s = String(text).normalize('NFKC')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ' ');
+  // 身分證字號（1、2）與新式居留證號（8、9）
+  if (/[A-Z][1289]\d{8}/i.test(s)) return true;
+  if (/病歷號|身分證|出生年月日|檢查單號|Chart\s*No\.?|Patient\s*Name|(?<![A-Z])(?:MRN|DOB)(?![A-Z])/i.test(s)) return true;
+  if (/病歷\D{0,6}\d{4,}|(?:生日|出生)\D{0,6}\d/.test(s)) return true;
+  if (/(?:patient|(?<![A-Z])pt(?![A-Z])|病患|病人|個案)\D{0,12}\d{7,10}/i.test(s)) return true;
+  // 其餘 7 碼以上數字一律視為可疑；2020–2039 的日期（可接時分秒）與 PMID/PMCID 除外
+  var rest = s
+    .replace(/(?<![A-Z])PM(?:C|ID|CID)\s*:?\s*\d+/gi, ' ')
+    .replace(/(?<!\d)20[23]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?)?(?!\d)/g, ' ');
+  return /\d{7,}/.test(rest);
+}
+
+function anySuspectedPhi_(values) {
+  return values.some(function (v) { return containsSuspectedPhi(v); });
 }
 
 function readSheetRows_(ss, sheetName) {
@@ -103,6 +113,8 @@ function rowToArray_(headers, obj) {
     var v = obj[h];
     if (v === undefined || v === null) return '';
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+    // 避免外部文字被 Sheets 當成公式執行；前置單引號代表純文字，讀回時不會出現
+    if (typeof v === 'string' && /^\s*[=+\-@]/.test(v)) return "'" + v;
     return v;
   });
 }
@@ -245,6 +257,15 @@ function doGet(e) {
   return jsonResponse_({ ok: false, error: 'UNKNOWN_ACTION' });
 }
 
+/** 任務卡以檔名識別（同一張卡可能更正 ai_id）；其他項目以 AI + task_ref 識別。 */
+function refKey_(aiId, taskRef) {
+  return isTaskCard_(taskRef) ? taskRef : aiId + '::' + taskRef;
+}
+
+function isTaskCard_(taskRef) {
+  return taskRef.indexOf('taskq:') === 0;
+}
+
 function handleUpsertStatus_(ss, items) {
   var statusInfo = readSheetRows_(ss, SHEET_NAMES.STATUS);
   var sheet = statusInfo.sheet;
@@ -254,17 +275,19 @@ function handleUpsertStatus_(ss, items) {
   }
 
   var byId = {};
-  var byAiTask = {};
+  var byRef = {};
   for (var i = 0; i < statusInfo.rows.length; i++) {
     var rowWrap = statusInfo.rows[i];
     var rId = String(rowWrap.data.id || '').trim();
     var rAi = String(rowWrap.data.ai_id || '').trim().toLowerCase();
     var rTask = String(rowWrap.data.task_ref || '').trim();
     if (rId) byId[rId] = rowWrap;
-    if (rAi && rTask) byAiTask[rAi + '::' + rTask] = rowWrap;
+    if (rAi && rTask) byRef[refKey_(rAi, rTask)] = rowWrap;
   }
 
   var upserted = 0;
+  var skipped = 0;
+  var rejected = [];
   for (var j = 0; j < items.length; j++) {
     var item = items[j];
     if (!item || typeof item !== 'object') continue;
@@ -272,8 +295,9 @@ function handleUpsertStatus_(ss, items) {
     var summary = String(item.summary || '').trim();
     var taskRef = String(item.task_ref || '').trim();
     var actionUrl = String(item.action_url || '').trim();
-    if (containsSuspectedPhi(summary) || containsSuspectedPhi(taskRef) || containsSuspectedPhi(actionUrl)) {
-      return { ok: false, error: 'PHI_REJECTED' };
+    if (anySuspectedPhi_([summary, taskRef, actionUrl, item.source_host, item.display_name])) {
+      rejected.push({ index: j, error: 'PHI_REJECTED' });
+      continue;
     }
 
     var aiId = String(item.ai_id || '').trim().toLowerCase();
@@ -283,7 +307,30 @@ function handleUpsertStatus_(ss, items) {
     if (!VALID_STATUSES.hasOwnProperty(statusVal)) statusVal = 'waiting';
 
     var idVal = String(item.id || '').trim();
-    var existing = (idVal && byId[idVal]) || (taskRef && byAiTask[aiId + '::' + taskRef]) || null;
+    var existing = (idVal && byId[idVal]) || (taskRef && byRef[refKey_(aiId, taskRef)]) || null;
+    var updatedAt = String(item.updated_at || nowTaipeiIso_());
+    var wasArchived = existing ? parseBool_(existing.data.archived) : false;
+
+    if (existing) {
+      var oldMs = parseEpoch_(existing.data.updated_at);
+      var newMs = parseEpoch_(updatedAt);
+      var isOlder = oldMs > 0 && newMs > 0 && newMs < oldMs;
+      // 任務卡只會往前走，先比狀態再比時間：倒退代表那台電腦的 Drive 同步落後，
+      // 前進則一律接受，因為各電腦偵測到的時間可能比結果檔的時間還晚
+      var step = isTaskCard_(taskRef)
+        ? VALID_STATUSES[statusVal] - VALID_STATUSES[existing.data.status]
+        : 0;
+      if (step < 0 || (isOlder && !(step > 0))) {
+        skipped += 1;
+        continue;
+      }
+      if (isOlder) updatedAt = String(existing.data.updated_at);
+    }
+
+    // 沒有明確指定時，狀態不變就保留使用者的歸檔
+    var archived = item.archived !== undefined
+      ? parseBool_(item.archived)
+      : wasArchived && existing.data.status === statusVal;
 
     if (!idVal) {
       idVal = existing ? existing.data.id : (aiId + '_' + Date.now() + '_' + j);
@@ -295,28 +342,29 @@ function handleUpsertStatus_(ss, items) {
       display_name: String(item.display_name || (existing ? existing.data.display_name : aiId)),
       status: statusVal,
       summary: summary || (existing ? existing.data.summary : ''),
-      updated_at: String(item.updated_at || nowTaipeiIso_()),
+      updated_at: updatedAt,
       source_host: String(item.source_host || (existing ? existing.data.source_host : '')),
       action_url: actionUrl || (existing ? existing.data.action_url : ''),
       task_ref: taskRef || (existing ? existing.data.task_ref : ''),
-      archived: item.archived !== undefined ? parseBool_(item.archived) : false
+      archived: archived
     };
 
     var rowArr = rowToArray_(headers, record);
     if (existing) {
       sheet.getRange(existing.rowIndex, 1, 1, headers.length).setValues([rowArr]);
       existing.data = record;
+      byId[idVal] = existing;
     } else {
       sheet.appendRow(rowArr);
       var newRowIdx = sheet.getLastRow();
       var newWrap = { rowIndex: newRowIdx, data: record };
       byId[idVal] = newWrap;
-      if (taskRef) byAiTask[aiId + '::' + taskRef] = newWrap;
+      if (taskRef) byRef[refKey_(aiId, taskRef)] = newWrap;
     }
     upserted += 1;
   }
 
-  return { ok: true, upserted: upserted };
+  return { ok: true, upserted: upserted, skipped: skipped, rejected: rejected };
 }
 
 function handleUpsertQuotas_(ss, quotas) {
@@ -335,6 +383,7 @@ function handleUpsertQuotas_(ss, quotas) {
   }
 
   var updated = 0;
+  var rejected = [];
   for (var j = 0; j < quotas.length; j++) {
     var q = quotas[j];
     if (!q || typeof q !== 'object') continue;
@@ -343,8 +392,9 @@ function handleUpsertQuotas_(ss, quotas) {
 
     var note = String(q.note || '').trim();
     var label = String(q.label || '').trim();
-    if (containsSuspectedPhi(note) || containsSuspectedPhi(label)) {
-      return { ok: false, error: 'PHI_REJECTED' };
+    if (anySuspectedPhi_([note, label, q.source_host])) {
+      rejected.push({ index: j, error: 'PHI_REJECTED' });
+      continue;
     }
 
     var newUpdatedAt = String(q.updated_at || nowTaipeiIso_());
@@ -380,7 +430,7 @@ function handleUpsertQuotas_(ss, quotas) {
     updated += 1;
   }
 
-  return { ok: true, updated: updated };
+  return { ok: true, updated: updated, rejected: rejected };
 }
 
 function handleMarkStatus_(ss, payload) {
@@ -398,6 +448,10 @@ function handleMarkStatus_(ss, payload) {
     }
   }
   if (!target) return { ok: false, error: 'NOT_FOUND' };
+  // 採集器自動歸檔時帶 if_status：別台電腦已回報其他狀態，就不歸檔
+  if (payload.if_status !== undefined && payload.if_status !== target.data.status) {
+    return { ok: true, id: id, skipped: true };
+  }
 
   if (payload.status !== undefined) {
     var nextStatus = String(payload.status).trim().toLowerCase();
@@ -405,11 +459,12 @@ function handleMarkStatus_(ss, payload) {
       return { ok: false, error: 'INVALID_STATUS' };
     }
     target.data.status = nextStatus;
-    target.data.updated_at = nowTaipeiIso_();
   }
   if (payload.archived !== undefined) {
     target.data.archived = parseBool_(payload.archived);
   }
+  // 一併更新時間，讓之後才送到的舊快照不會還原這次操作
+  target.data.updated_at = nowTaipeiIso_();
 
   sheet.getRange(target.rowIndex, 1, 1, headers.length).setValues([rowToArray_(headers, target.data)]);
   return { ok: true, id: id, status: target.data.status, archived: parseBool_(target.data.archived) };
@@ -457,12 +512,20 @@ function doPost(e) {
 
   var action = String((payload && payload.action) || (e && e.parameter && e.parameter.action) || '').trim();
   var lock = LockService.getScriptLock();
+  // 等待時間要短於採集器與手機的 15 秒逾時
+  if (!lock.tryLock(10000)) {
+    return jsonResponse_({ ok: false, error: 'LOCK_TIMEOUT' });
+  }
   try {
-    lock.waitLock(15000);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (action === 'upsert_status') {
-      var items = Array.isArray(payload.items) ? payload.items : [payload.item || payload];
-      return jsonResponse_(handleUpsertStatus_(ss, items));
+      var isBatch = Array.isArray(payload.items);
+      var result = handleUpsertStatus_(ss, isBatch ? payload.items : [payload.item || payload]);
+      // 手機單筆新增時，被拒絕要讓畫面顯示錯誤
+      if (!isBatch && result.ok && result.rejected.length > 0) {
+        return jsonResponse_({ ok: false, error: 'PHI_REJECTED' });
+      }
+      return jsonResponse_(result);
     }
     if (action === 'upsert_quotas') {
       var quotas = Array.isArray(payload.quotas) ? payload.quotas : (Array.isArray(payload.items) ? payload.items : []);
@@ -477,7 +540,9 @@ function doPost(e) {
     return jsonResponse_({ ok: false, error: 'UNKNOWN_ACTION' });
   } finally {
     try {
+      SpreadsheetApp.flush(); // 先確實寫入，下一台電腦取得 Lock 後才不會讀到舊資料
+    } finally {
       lock.releaseLock();
-    } catch (ignore) {}
+    }
   }
 }
