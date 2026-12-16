@@ -1,0 +1,10 @@
+{
+  "name": "AI Command Hub",
+  "short_name": "AI Hub",
+  "description": "跨電腦、跨 AI 的手機狀態與額度監控中樞",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#111A2E",
+  "theme_color": "#1B2F4A",
+  "lang": "zh-Hant"
+}

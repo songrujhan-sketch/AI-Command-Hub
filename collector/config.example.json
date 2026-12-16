@@ -1,0 +1,8 @@
+{
+  "gasUrl": "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec",
+  "token": "REPLACE_WITH_YOUR_HUB_TOKEN",
+  "hostName": "WORKSTATION-1",
+  "taskQueueDir": "",
+  "maxDoneAgeHours": 72,
+  "codexEnabled": false
+}

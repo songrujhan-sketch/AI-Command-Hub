@@ -1,0 +1,17 @@
+# Local secrets and per-machine configs
+*.local.json
+config.json
+.env
+.env.*
+claude-state.json
+
+# Logs and temporary runtime artifacts
+logs/
+*.log
+tmp/
+.cache/
+
+# Dependencies & OS files
+node_modules/
+.DS_Store
+Thumbs.db
