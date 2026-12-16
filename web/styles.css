@@ -169,46 +169,92 @@ html, body {
   color: var(--dim);
 }
 
-.quota-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
+.quota-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.quota-group {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.quota-group-claude {
+  background: #2c221e;
+  border-color: rgba(217, 119, 87, 0.55);
+}
+
+.quota-group-agy {
+  background: #142538;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.quota-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.quota-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.quota-glyph-claude {
+  color: #f29e74;
+}
+
+.quota-glyph-agy {
+  color: #38bdf8;
+}
+
+.quota-group-meta {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.quota-rows {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
 }
 
-.quota-card {
-  padding: 10px 11px;
-  border-radius: 12px;
-  background: var(--glass);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.quota-card.stale {
+.quota-row.stale {
   opacity: 0.72;
 }
 
-.quota-top {
+.quota-row-top {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
 }
 
 .quota-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #f1f5f9;
+}
+
+.quota-meta-right {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
-}
-
-.quota-pct {
-  font-size: 15px;
-  font-weight: 700;
+  text-align: right;
 }
 
 .progress-track {
-  margin-top: 6px;
-  height: 6px;
+  margin-top: 5px;
+  height: 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   overflow: hidden;
 }
 
@@ -216,14 +262,6 @@ html, body {
   height: 100%;
   border-radius: 999px;
   transition: width 0.25s ease;
-}
-
-.quota-foot {
-  margin-top: 6px;
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: var(--dim);
 }
 
 .ai-filters {

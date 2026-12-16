@@ -57,7 +57,7 @@ export async function readClaudeLocalState(statePath, hostName, nowIso = new Dat
       key: 'claude_5h',
       provider: 'claude',
       bucket: '5h',
-      label: 'Claude (5h)',
+      label: '目前工作階段',
       remaining_pct: fiveHourPct,
       reset_at: toIsoReset(rl.five_hour?.resets_at),
       updated_at: stateUpdatedAt,
@@ -72,12 +72,28 @@ export async function readClaudeLocalState(statePath, hostName, nowIso = new Dat
       key: 'claude_7d',
       provider: 'claude',
       bucket: 'weekly',
-      label: 'Claude (7d)',
+      label: '每週 · 所有模型',
       remaining_pct: sevenDayPct,
       reset_at: toIsoReset(rl.seven_day?.resets_at),
       updated_at: stateUpdatedAt,
       source_host: host,
       note: 'Claude Code statusLine snapshot'
+    });
+  }
+
+  const duetBucket = rl.seven_day_fable || rl.seven_day_duet || rl.fable || rl.duet;
+  const duetPct = extractRemainingPct(duetBucket);
+  if (duetPct !== null) {
+    quotas.push({
+      key: 'claude_duet_7d',
+      provider: 'claude',
+      bucket: 'weekly',
+      label: '每週 · Duet / Fable',
+      remaining_pct: duetPct,
+      reset_at: toIsoReset(duetBucket?.resets_at),
+      updated_at: stateUpdatedAt,
+      source_host: host,
+      note: 'Claude Duet / Fable weekly quota'
     });
   }
 

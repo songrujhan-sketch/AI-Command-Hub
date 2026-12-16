@@ -3,20 +3,21 @@
 // icon-color: deep-blue; icon-glyph: robot;
 
 /**
- * AI Command Hub — iPhone 14 Large Widget (Scriptable)
- * 設定方式：免在「檔案」App 建檔！貼上本腳本後直接按右下角「▶」執行，
- * 系統會跳出視窗讓你填入 GAS 網址、HUB_TOKEN 與 PWA 網址並自動存檔。
+ * AI Command Hub — iPhone 14 Large / Medium Widget (Scriptable)
+ * 設定方式：貼上本腳本後直接按右下角「▶」執行，依視窗填入 GAS 網址、HUB_TOKEN 與 PWA 網址即可。
+ * 提示：若加入 Medium 小工具（或在 Widget Parameter 輸入 quota），會只顯示 Claude 暖棕 + AGY 深藍額度進度條。
  */
 
 const CONFIG_FILENAME = 'ai-command-hub-config.json';
 const CACHE_FILENAME = 'ai-command-hub-cache.json';
 
-// 選填：也可直接填在這裡作為備援（本機公開專案保留空白即可）
 const INLINE_CONFIG = {
   gasUrl: '',
   token: '',
   pwaUrl: ''
 };
+
+const STATUS_ORDER = { waiting: 0, in_progress: 1, done: 2 };
 
 function getFileManager() {
   try {
@@ -128,20 +129,49 @@ async function fetchDashboard(cfg, fm) {
           status: 'in_progress',
           summary: '每日整理排程追蹤與待辦摘要進行中',
           updated_at: new Date().toISOString()
-        },
-        {
-          ai_id: 'agy',
-          display_name: 'AGY',
-          status: 'done',
-          summary: '已完成 AGY 額度與 AI_TaskQueue 同步測試',
-          updated_at: new Date().toISOString()
         }
       ],
       quotas: [
-        { key: 'claude_5h', provider: 'claude', bucket: '5h', remaining_pct: 84, stale: false },
-        { key: 'claude_7d', provider: 'claude', bucket: 'weekly', remaining_pct: 68, stale: false },
-        { key: 'agy_gemini_5h', provider: 'agy', bucket: '5h', remaining_pct: 98, stale: false },
-        { key: 'agy_3p_weekly', provider: 'agy', bucket: 'weekly', remaining_pct: 56, stale: false }
+        {
+          key: 'claude_5h',
+          provider: 'claude',
+          bucket: '5h',
+          remaining_pct: 18,
+          reset_at: new Date(Date.now() + 2 * 3600000).toISOString(),
+          stale: false
+        },
+        {
+          key: 'claude_7d',
+          provider: 'claude',
+          bucket: 'weekly',
+          remaining_pct: 64,
+          reset_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+          stale: false
+        },
+        {
+          key: 'agy_gemini_5h',
+          provider: 'agy',
+          bucket: '5h',
+          remaining_pct: 84,
+          reset_at: new Date(Date.now() + 3 * 3600000).toISOString(),
+          stale: false
+        },
+        {
+          key: 'agy_gemini_weekly',
+          provider: 'agy',
+          bucket: 'weekly',
+          remaining_pct: 75,
+          reset_at: new Date(Date.now() + 4 * 86400000).toISOString(),
+          stale: false
+        },
+        {
+          key: 'agy_3p_weekly',
+          provider: 'agy',
+          bucket: 'weekly',
+          remaining_pct: 56,
+          reset_at: new Date(Date.now() + 3 * 86400000).toISOString(),
+          stale: false
+        }
       ]
     };
   }
@@ -187,6 +217,142 @@ function formatShortTime(isoStr) {
   return `${h}:${min}`;
 }
 
+function formatResetLabel(isoStr, remainingPct) {
+  if (!isoStr) {
+    return remainingPct === 100 ? '滿額待機' : '尚未同步';
+  }
+  const targetMs = Date.parse(isoStr);
+  if (Number.isNaN(targetMs)) return '--';
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= 0) return '即將重設';
+
+  const hours = Math.round(diffMs / 3600000);
+  if (hours < 1) {
+    const mins = Math.max(1, Math.round(diffMs / 60000));
+    return `${mins} 分鐘後重設`;
+  }
+  if (hours < 24) {
+    return `${hours} 小時後重設`;
+  }
+  const d = new Date(targetMs);
+  return `${d.getMonth() + 1}月${d.getDate()}日重設`;
+}
+
+function findQuota(quotas, key) {
+  return (quotas || []).find((q) => q.key === key) || null;
+}
+
+function resolveUsedPct(quota) {
+  if (!quota || quota.remaining_pct === null || quota.remaining_pct === undefined || quota.remaining_pct === '') {
+    return null;
+  }
+  const rem = Number(quota.remaining_pct);
+  if (Number.isNaN(rem)) return null;
+  return Math.max(0, Math.min(100, Math.round(100 - rem)));
+}
+
+function barColorForUsage(usedPct, defaultColorHex, stale) {
+  if (stale || usedPct === null) return '#64748B';
+  if (usedPct >= 80) return '#EF4444';
+  if (usedPct >= 55) return '#F59E0B';
+  return defaultColorHex;
+}
+
+function drawProgressBarImage(usedPct, barColorHex, width = 300, height = 7) {
+  const ctx = new DrawContext();
+  ctx.size = new Size(width, height);
+  ctx.opaque = false;
+  ctx.respectScreenScale = true;
+
+  const radius = height / 2;
+  const trackPath = new Path();
+  trackPath.addRoundedRect(new Rect(0, 0, width, height), radius, radius);
+  ctx.setFillColor(new Color('#FFFFFF', 0.16));
+  ctx.addPath(trackPath);
+  ctx.fillPath();
+
+  if (usedPct !== null && usedPct > 0) {
+    const fillW = Math.max(height, Math.round((Math.min(100, usedPct) / 100) * width));
+    const fillPath = new Path();
+    fillPath.addRoundedRect(new Rect(0, 0, fillW, height), radius, radius);
+    ctx.setFillColor(new Color(barColorHex));
+    ctx.addPath(fillPath);
+    ctx.fillPath();
+  }
+
+  return ctx.getImage();
+}
+
+function addQuotaSection(parent, opts) {
+  const box = parent.addStack();
+  box.layoutVertically();
+  box.backgroundColor = new Color(opts.bgHex);
+  box.borderColor = new Color(opts.borderHex, 0.55);
+  box.borderWidth = 1;
+  box.cornerRadius = 14;
+  box.setPadding(9, 12, 9, 12);
+
+  // 標題列
+  const topRow = box.addStack();
+  topRow.layoutHorizontally();
+  topRow.centerAlignContent();
+
+  const iconTxt = topRow.addText(opts.glyph);
+  iconTxt.font = Font.boldSystemFont(13);
+  iconTxt.textColor = new Color(opts.accentHex);
+
+  topRow.addSpacer(5);
+
+  const titleTxt = topRow.addText(opts.title);
+  titleTxt.font = Font.boldSystemFont(13);
+  titleTxt.textColor = Color.white();
+
+  topRow.addSpacer();
+
+  const rightTxt = topRow.addText(opts.statusText || '');
+  rightTxt.font = Font.mediumSystemFont(10);
+  rightTxt.textColor = new Color('#CBD5E1', 0.85);
+
+  box.addSpacer(6);
+
+  for (let i = 0; i < opts.rows.length; i += 1) {
+    const r = opts.rows[i];
+    const usedPct = resolveUsedPct(r.quota);
+    const stale = Boolean(r.quota && r.quota.stale);
+    const resetText = r.quota
+      ? formatResetLabel(r.quota.reset_at, r.quota.remaining_pct)
+      : '尚未同步';
+
+    const labelRow = box.addStack();
+    labelRow.layoutHorizontally();
+    labelRow.centerAlignContent();
+
+    const nameEl = labelRow.addText(r.label);
+    nameEl.font = Font.mediumSystemFont(11);
+    nameEl.textColor = new Color('#F1F5F9');
+
+    labelRow.addSpacer();
+
+    const pctText = usedPct !== null ? `${usedPct}%` : '--';
+    const metaEl = labelRow.addText(`${resetText} · ${pctText}`);
+    metaEl.font = Font.semiboldSystemFont(11);
+    metaEl.textColor = usedPct !== null && usedPct >= 80
+      ? new Color('#FCA5A5')
+      : new Color('#E2E8F0');
+
+    box.addSpacer(3);
+
+    const barColor = barColorForUsage(usedPct, opts.defaultBarHex, stale);
+    const barImg = drawProgressBarImage(usedPct, barColor, 300, 6);
+    const imgEl = box.addImage(barImg);
+    imgEl.imageSize = new Size(300, 6);
+
+    if (i < opts.rows.length - 1) {
+      box.addSpacer(6);
+    }
+  }
+}
+
 function statusMeta(status) {
   if (status === 'waiting') {
     return { label: '等你回覆', symbol: 'bell.fill', fallbackText: '!', bg: new Color('#F29E74'), fg: new Color('#161B26') };
@@ -197,80 +363,7 @@ function statusMeta(status) {
   return { label: '已完成', symbol: 'checkmark', fallbackText: '✓', bg: new Color('#586577', 0.85), fg: new Color('#F1F5F9') };
 }
 
-function findQuota(quotas, key) {
-  return (quotas || []).find((q) => q.key === key) || null;
-}
-
-function quotaColor(pct, stale) {
-  if (stale || pct === null || pct === undefined) return new Color('#94A3B8');
-  if (pct < 20) return new Color('#FB7185');
-  if (pct < 45) return new Color('#FBBF24');
-  return new Color('#34D399');
-}
-
-function addQuotaCard(parent, title, leftLabel, leftQuota, rightLabel, rightQuota) {
-  const box = parent.addStack();
-  box.layoutVertically();
-  box.backgroundColor = new Color('#FFFFFF', 0.08);
-  box.cornerRadius = 10;
-  box.setPadding(6, 8, 6, 8);
-
-  const topRow = box.addStack();
-  topRow.layoutHorizontally();
-  topRow.centerAlignContent();
-
-  const titleTxt = topRow.addText(title);
-  titleTxt.font = Font.semiboldSystemFont(11);
-  titleTxt.textColor = new Color('#E2E8F0');
-  topRow.addSpacer();
-
-  const isStale = (leftQuota && leftQuota.stale) || (rightQuota && rightQuota.stale);
-  const dot = topRow.addText(isStale ? '快照' : '即時');
-  dot.font = Font.mediumSystemFont(9);
-  dot.textColor = isStale ? new Color('#94A3B8') : new Color('#6EE7B7');
-
-  box.addSpacer(4);
-
-  const lineRow = box.addStack();
-  lineRow.layoutHorizontally();
-  lineRow.centerAlignContent();
-
-  const lValid = leftQuota && leftQuota.remaining_pct !== null && leftQuota.remaining_pct !== undefined;
-  const rValid = rightQuota && rightQuota.remaining_pct !== null && rightQuota.remaining_pct !== undefined;
-  const lPct = lValid ? `${leftQuota.remaining_pct}%` : '--';
-  const rPct = rValid ? `${rightQuota.remaining_pct}%` : '--';
-
-  const lTxt = lineRow.addText(`${leftLabel} ${lPct}`);
-  lTxt.font = Font.boldSystemFont(11);
-  lTxt.textColor = quotaColor(leftQuota?.remaining_pct, leftQuota?.stale);
-
-  lineRow.addSpacer();
-
-  const rTxt = lineRow.addText(`${rightLabel} ${rPct}`);
-  rTxt.font = Font.boldSystemFont(11);
-  rTxt.textColor = quotaColor(rightQuota?.remaining_pct, rightQuota?.stale);
-}
-
-function addCountPill(parent, label, count) {
-  const pill = parent.addStack();
-  pill.layoutHorizontally();
-  pill.centerAlignContent();
-  pill.backgroundColor = new Color('#FFFFFF', 0.07);
-  pill.borderColor = new Color('#FFFFFF', 0.14);
-  pill.borderWidth = 1;
-  pill.cornerRadius = 10;
-  pill.setPadding(5, 9, 5, 9);
-
-  const l = pill.addText(label);
-  l.font = Font.mediumSystemFont(11);
-  l.textColor = new Color('#CBD5E1');
-  pill.addSpacer();
-  const c = pill.addText(String(count));
-  c.font = Font.boldSystemFont(12);
-  c.textColor = Color.white();
-}
-
-function addBadgeCircle(parent, meta, size = 24) {
+function addBadgeCircle(parent, meta, size = 22) {
   const circle = parent.addStack();
   circle.size = new Size(size, size);
   circle.cornerRadius = size / 2;
@@ -304,21 +397,43 @@ function buildDisplayItems(data) {
     }
   };
   pushUnique(data.latest_per_ai);
-  if (combined.length < 3) {
+  if (combined.length < 4) {
     pushUnique(data.items);
   }
+  combined.sort((a, b) => {
+    const pa = STATUS_ORDER[a.status] ?? 9;
+    const pb = STATUS_ORDER[b.status] ?? 9;
+    if (pa !== pb) return pa - pb;
+    const ta = Date.parse(a.updated_at || '') || 0;
+    const tb = Date.parse(b.updated_at || '') || 0;
+    return tb - ta;
+  });
   return combined;
+}
+
+function getLatestQuotaTime(quotas) {
+  let latest = '';
+  let latestMs = 0;
+  for (const q of quotas || []) {
+    if (!q || !q.updated_at) continue;
+    const ms = Date.parse(q.updated_at) || 0;
+    if (ms > latestMs) {
+      latestMs = ms;
+      latest = q.updated_at;
+    }
+  }
+  return latest;
 }
 
 function buildWidget(data, cfg) {
   const widget = new ListWidget();
   const grad = new LinearGradient();
-  grad.locations = [0, 0.5, 1];
-  grad.colors = [new Color('#1B2F4A'), new Color('#212C4A'), new Color('#2A214A')];
+  grad.locations = [0, 1];
+  grad.colors = [new Color('#121826'), new Color('#1A1D2E')];
   grad.startPoint = new Point(0, 0);
   grad.endPoint = new Point(1, 1);
   widget.backgroundGradient = grad;
-  widget.setPadding(14, 14, 12, 14);
+  widget.setPadding(12, 12, 10, 12);
   widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
   if (cfg.pwaUrl) {
     widget.url = cfg.pwaUrl;
@@ -337,119 +452,135 @@ function buildWidget(data, cfg) {
     return widget;
   }
 
+  const widgetFamily = typeof config !== 'undefined' && config.widgetFamily ? config.widgetFamily : 'large';
+  const widgetParam = typeof args !== 'undefined' && args.widgetParameter ? String(args.widgetParameter).trim().toLowerCase() : '';
+  const quotaOnly = widgetFamily === 'medium' || widgetParam === 'quota';
+
   const counts = data.counts || { waiting: 0, in_progress: 0, done: 0 };
   const items = buildDisplayItems(data);
 
-  // 頂部標題列
-  const header = widget.addStack();
-  header.layoutHorizontally();
-  header.topAlignContent();
+  // 頂部精簡狀態列
+  if (!quotaOnly) {
+    const header = widget.addStack();
+    header.layoutHorizontally();
+    header.centerAlignContent();
 
-  const leftTitle = header.addStack();
-  leftTitle.layoutVertically();
-  const subLabel = leftTitle.addText('等你回覆的 AI');
-  subLabel.font = Font.mediumSystemFont(12);
-  subLabel.textColor = new Color('#CBD5E1');
-  const bigNum = leftTitle.addText(`${counts.waiting || 0} 個`);
-  bigNum.font = Font.boldSystemFont(24);
-  bigNum.textColor = Color.white();
+    const waitTxt = header.addText(`等你回覆 ${counts.waiting || 0}`);
+    waitTxt.font = Font.boldSystemFont(14);
+    waitTxt.textColor = counts.waiting > 0 ? new Color('#F29E74') : Color.white();
 
-  header.addSpacer();
+    header.addSpacer(8);
 
-  const rightHeader = header.addStack();
-  rightHeader.layoutVertically();
-  rightHeader.bottomAlignContent();
+    const subStats = header.addText(`進行中 ${counts.in_progress || 0} · 完成 ${counts.done || 0}`);
+    subStats.font = Font.mediumSystemFont(11);
+    subStats.textColor = new Color('#94A3B8');
 
-  const badgesRow = rightHeader.addStack();
-  badgesRow.layoutHorizontally();
-  badgesRow.spacing = 4;
-  const topFour = items.slice(0, 4);
-  for (const it of topFour) {
-    addBadgeCircle(badgesRow, statusMeta(it.status), 22);
+    header.addSpacer();
+
+    const syncTag = header.addText(
+      `${data.isDemo ? '範例' : data.isCached ? '快取' : '更新'} ${formatShortTime(data.generated_at)}`
+    );
+    syncTag.font = Font.regularSystemFont(10);
+    syncTag.textColor = new Color('#94A3B8');
+
+    widget.addSpacer(7);
   }
 
-  rightHeader.addSpacer(4);
-  const timeTag = rightHeader.addText(
-    `${data.isDemo ? '範例' : data.isCached ? '快取' : '同步'} ${formatShortTime(data.generated_at)}`
-  );
-  timeTag.font = Font.regularSystemFont(10);
-  timeTag.textColor = new Color('#94A3B8');
-
-  widget.addSpacer(8);
-
-  // 精簡額度雙欄列（Claude & AGY）
-  const quotaRow = widget.addStack();
-  quotaRow.layoutHorizontally();
-  quotaRow.spacing = 8;
-
+  // 1. Claude 區塊（置頂 + 暖炭棕底版）
   const c5 = findQuota(data.quotas, 'claude_5h');
   const c7 = findQuota(data.quotas, 'claude_7d');
-  const aGem = findQuota(data.quotas, 'agy_gemini_5h');
-  const a3p = findQuota(data.quotas, 'agy_3p_weekly');
+  const cDuet = findQuota(data.quotas, 'claude_duet_7d');
+  const claudeRows = [
+    { label: '目前工作階段', quota: c5 },
+    { label: '每週 · 所有模型', quota: c7 }
+  ];
+  if (cDuet && resolveUsedPct(cDuet) !== null) {
+    claudeRows.push({ label: '每週 · Duet / Fable', quota: cDuet });
+  }
+  const claudeTime = getLatestQuotaTime([c5, c7, cDuet]);
+  const claudeStatus = claudeTime ? `更新於 ${formatShortTime(claudeTime)}` : '等待同步';
 
-  addQuotaCard(quotaRow, 'Claude 額度', '5h', c5, '7d', c7);
-  addQuotaCard(quotaRow, 'AGY 額度', 'Gem', aGem, '3P', a3p);
+  addQuotaSection(widget, {
+    glyph: '✳',
+    title: 'Claude',
+    bgHex: '#2C221E',
+    borderHex: '#D97757',
+    accentHex: '#F29E74',
+    defaultBarHex: '#3B82F6',
+    statusText: claudeStatus,
+    rows: claudeRows
+  });
 
-  widget.addSpacer(8);
+  widget.addSpacer(7);
 
-  // 3 顆統計膠囊
-  const pillsRow = widget.addStack();
-  pillsRow.layoutHorizontally();
-  pillsRow.spacing = 6;
-  addCountPill(pillsRow, '等你回覆', counts.waiting || 0);
-  addCountPill(pillsRow, '進行中', counts.in_progress || 0);
-  addCountPill(pillsRow, '已完成', counts.done || 0);
+  // 2. AGY 區塊（下方 + 深海青藍底版，不含 3P 5h）
+  const aG5 = findQuota(data.quotas, 'agy_gemini_5h');
+  const aGw = findQuota(data.quotas, 'agy_gemini_weekly');
+  const a3w = findQuota(data.quotas, 'agy_3p_weekly');
+  const agyTime = getLatestQuotaTime([aG5, aGw, a3w]);
+  const agyStatus = agyTime ? `更新於 ${formatShortTime(agyTime)}` : '等待同步';
 
-  widget.addSpacer(8);
+  addQuotaSection(widget, {
+    glyph: '◈',
+    title: 'AGY',
+    bgHex: '#142538',
+    borderHex: '#38BDF8',
+    accentHex: '#38BDF8',
+    defaultBarHex: '#38BDF8',
+    statusText: agyStatus,
+    rows: [
+      { label: 'Gemini · 5 小時', quota: aG5 },
+      { label: 'Gemini · 每週', quota: aGw },
+      { label: 'Claude/GPT · 每週', quota: a3w }
+    ]
+  });
 
-  const secTitle = widget.addText('各 AI 最新紀錄');
-  secTitle.font = Font.semiboldSystemFont(12);
-  secTitle.textColor = new Color('#E2E8F0');
+  // 3. 下方精簡各 AI 最新紀錄（最多 2 筆，橘色等你回覆置頂）
+  if (!quotaOnly) {
+    widget.addSpacer(7);
+    const visibleItems = items.slice(0, 2);
+    for (let i = 0; i < visibleItems.length; i += 1) {
+      const item = visibleItems[i];
+      const meta = statusMeta(item.status);
 
-  widget.addSpacer(6);
+      const card = widget.addStack();
+      card.layoutHorizontally();
+      card.centerAlignContent();
+      card.backgroundColor = new Color('#FFFFFF', 0.07);
+      card.borderColor = new Color('#FFFFFF', 0.12);
+      card.borderWidth = 1;
+      card.cornerRadius = 11;
+      card.setPadding(6, 9, 6, 9);
 
-  // 最多顯示 3 張卡片，確保 iPhone 14 Large Widget 不截斷
-  const visibleItems = items.slice(0, 3);
-  for (let i = 0; i < visibleItems.length; i += 1) {
-    const item = visibleItems[i];
-    const meta = statusMeta(item.status);
+      addBadgeCircle(card, meta, 22);
+      card.addSpacer(8);
 
-    const card = widget.addStack();
-    card.layoutHorizontally();
-    card.centerAlignContent();
-    card.backgroundColor = new Color('#FFFFFF', 0.08);
-    card.borderColor = new Color('#FFFFFF', 0.14);
-    card.borderWidth = 1;
-    card.cornerRadius = 12;
-    card.setPadding(7, 10, 7, 10);
+      const body = card.addStack();
+      body.layoutVertically();
 
-    addBadgeCircle(card, meta, 28);
-    card.addSpacer(10);
+      const rowTop = body.addStack();
+      rowTop.layoutHorizontally();
+      rowTop.centerAlignContent();
+      const nameTxt = rowTop.addText(`${item.display_name || item.ai_id} ${meta.label}`);
+      nameTxt.font = Font.semiboldSystemFont(11);
+      nameTxt.textColor = Color.white();
+      rowTop.addSpacer();
+      const dateTxt = rowTop.addText(formatShortDate(item.updated_at));
+      dateTxt.font = Font.regularSystemFont(10);
+      dateTxt.textColor = new Color('#94A3B8');
 
-    const body = card.addStack();
-    body.layoutVertically();
+      const sumTxt = body.addText(item.summary || '（無摘要）');
+      sumTxt.font = Font.regularSystemFont(10);
+      sumTxt.textColor = new Color('#E2E8F0', 0.9);
+      sumTxt.lineLimit = 1;
 
-    const rowTop = body.addStack();
-    rowTop.layoutHorizontally();
-    rowTop.centerAlignContent();
-    const nameTxt = rowTop.addText(`${item.display_name || item.ai_id} ${meta.label}`);
-    nameTxt.font = Font.semiboldSystemFont(12);
-    nameTxt.textColor = Color.white();
-    rowTop.addSpacer();
-    const dateTxt = rowTop.addText(formatShortDate(item.updated_at));
-    dateTxt.font = Font.regularSystemFont(10);
-    dateTxt.textColor = new Color('#CBD5E1');
-
-    const sumTxt = body.addText(item.summary || '（無摘要）');
-    sumTxt.font = Font.regularSystemFont(11);
-    sumTxt.textColor = new Color('#E2E8F0', 0.9);
-    sumTxt.lineLimit = 2;
-
-    if (i < visibleItems.length - 1) {
-      widget.addSpacer(6);
+      if (i < visibleItems.length - 1) {
+        widget.addSpacer(5);
+      }
     }
   }
 
+  widget.addSpacer();
   return widget;
 }
 
