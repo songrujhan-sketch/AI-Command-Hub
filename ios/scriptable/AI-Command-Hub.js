@@ -4,16 +4,19 @@
 
 /**
  * AI Command Hub — iPhone 14 Large Widget (Scriptable)
- * 設定方式：於 iCloud Drive -> Scriptable 資料夾建立 ai-command-hub-config.json：
- * {
- *   "gasUrl": "https://script.google.com/macros/s/YOUR_ID/exec",
- *   "token": "YOUR_HUB_TOKEN",
- *   "pwaUrl": "https://yourname.github.io/AI-Command-Hub/web/"
- * }
+ * 設定方式：免在「檔案」App 建檔！貼上本腳本後直接按右下角「▶」執行，
+ * 系統會跳出視窗讓你填入 GAS 網址、HUB_TOKEN 與 PWA 網址並自動存檔。
  */
 
 const CONFIG_FILENAME = 'ai-command-hub-config.json';
 const CACHE_FILENAME = 'ai-command-hub-cache.json';
+
+// 選填：也可直接填在這裡作為備援（本機公開專案保留空白即可）
+const INLINE_CONFIG = {
+  gasUrl: '',
+  token: '',
+  pwaUrl: ''
+};
 
 function getFileManager() {
   try {
@@ -23,20 +26,58 @@ function getFileManager() {
   }
 }
 
-function loadConfig(fm) {
+async function loadConfig(fm) {
   const dir = fm.documentsDirectory();
   const cfgPath = fm.joinPath(dir, CONFIG_FILENAME);
   if (!fm.fileExists(cfgPath)) {
-    return { gasUrl: '', token: '', pwaUrl: '' };
+    return { ...INLINE_CONFIG };
   }
   try {
     if (fm.isFileStoredIniCloud(cfgPath) && !fm.isFileDownloaded(cfgPath)) {
-      // 由外部非同步流程下載時不阻塞，嘗試直接讀取
+      await fm.downloadFileFromiCloud(cfgPath);
     }
-    return JSON.parse(fm.readString(cfgPath));
+    const parsed = JSON.parse(fm.readString(cfgPath));
+    return {
+      gasUrl: parsed.gasUrl || INLINE_CONFIG.gasUrl || '',
+      token: parsed.token || INLINE_CONFIG.token || '',
+      pwaUrl: parsed.pwaUrl || INLINE_CONFIG.pwaUrl || ''
+    };
   } catch {
-    return { gasUrl: '', token: '', pwaUrl: '' };
+    return { ...INLINE_CONFIG };
   }
+}
+
+function saveConfig(fm, cfg) {
+  const dir = fm.documentsDirectory();
+  if (!fm.fileExists(dir)) {
+    fm.createDirectory(dir, true);
+  }
+  const cfgPath = fm.joinPath(dir, CONFIG_FILENAME);
+  fm.writeString(cfgPath, JSON.stringify({
+    gasUrl: String(cfg.gasUrl || '').trim(),
+    token: String(cfg.token || '').trim(),
+    pwaUrl: String(cfg.pwaUrl || '').trim()
+  }, null, 2));
+}
+
+async function promptSetupDialog(existingCfg) {
+  const alert = new Alert();
+  alert.title = 'AI Command Hub 連線設定';
+  alert.message = '貼上你的 Google Apps Script 網址、HUB_TOKEN 與 PWA 網址後按儲存（設定將自動存於 Scriptable）。';
+  alert.addTextField('GAS Web App 網址（/exec 結尾）', existingCfg.gasUrl || '');
+  alert.addTextField('HUB_TOKEN 密鑰', existingCfg.token || '');
+  alert.addTextField('PWA 網址（點小工具開啟，可選）', existingCfg.pwaUrl || '');
+  alert.addAction('儲存並預覽');
+  alert.addCancelAction('取消／看範例');
+
+  const choice = await alert.presentAlert();
+  if (choice === -1) return null;
+
+  return {
+    gasUrl: alert.textFieldValue(0).trim(),
+    token: alert.textFieldValue(1).trim(),
+    pwaUrl: alert.textFieldValue(2).trim()
+  };
 }
 
 function loadCache(fm) {
@@ -374,11 +415,42 @@ function buildWidget(data, cfg) {
 
 async function run() {
   const fm = getFileManager();
-  const cfg = loadConfig(fm);
+  let cfg = await loadConfig(fm);
+  const inWidget = typeof config !== 'undefined' && config.runsInWidget;
+
+  if (!inWidget && typeof Alert !== 'undefined') {
+    if (!cfg.gasUrl || !cfg.token) {
+      const updated = await promptSetupDialog(cfg);
+      if (updated) {
+        cfg = updated;
+        saveConfig(fm, cfg);
+      }
+    } else {
+      const menu = new Alert();
+      menu.title = 'AI Command Hub';
+      menu.message = '選擇要執行的操作：';
+      menu.addAction('預覽最新 Widget');
+      menu.addAction('修改連線設定');
+      menu.addCancelAction('取消');
+      const idx = await menu.presentAlert();
+      if (idx === -1) {
+        if (typeof Script !== 'undefined') Script.complete();
+        return;
+      }
+      if (idx === 1) {
+        const updated = await promptSetupDialog(cfg);
+        if (updated) {
+          cfg = updated;
+          saveConfig(fm, cfg);
+        }
+      }
+    }
+  }
+
   const data = await fetchDashboard(cfg, fm);
   const widget = buildWidget(data, cfg);
 
-  if (typeof config !== 'undefined' && config.runsInWidget) {
+  if (inWidget) {
     Script.setWidget(widget);
   } else if (typeof widget.presentLarge === 'function') {
     await widget.presentLarge();
