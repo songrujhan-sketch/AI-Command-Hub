@@ -376,7 +376,10 @@ function renderQuotas(quotas) {
   wrap.replaceChildren();
 
   const filtered = (quotas || []).filter((q) => q && q.key !== 'agy_3p_5h');
-  if (filtered.length === 0) {
+  const claudeQuotas = filtered.filter((q) => q.provider === 'claude' && resolveUsedPct(q) !== null);
+  const agyQuotas = filtered.filter((q) => q.provider === 'agy');
+
+  if (claudeQuotas.length === 0 && agyQuotas.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.textContent = '尚無額度快照，請等待電腦排程同步。';
@@ -384,33 +387,37 @@ function renderQuotas(quotas) {
     return;
   }
 
-  const claudeCard = buildQuotaGroupCard({
-    className: 'quota-group-claude',
-    glyph: '✳',
-    glyphClass: 'quota-glyph-claude',
-    title: 'Claude',
-    defaultBarColor: '#3b82f6',
-    rows: [
-      { key: 'claude_5h', label: '目前工作階段' },
-      { key: 'claude_7d', label: '每週 · 所有模型' },
-      { key: 'claude_duet_7d', label: '每週 · Duet / Fable', optional: true }
-    ]
-  }, filtered.filter((q) => q.provider === 'claude'));
+  if (claudeQuotas.length > 0) {
+    const claudeCard = buildQuotaGroupCard({
+      className: 'quota-group-claude',
+      glyph: '✳',
+      glyphClass: 'quota-glyph-claude',
+      title: 'Claude',
+      defaultBarColor: '#3b82f6',
+      rows: [
+        { key: 'claude_5h', label: '目前工作階段', optional: true },
+        { key: 'claude_7d', label: '每週 · 所有模型', optional: true },
+        { key: 'claude_duet_7d', label: '每週 · Duet / Fable', optional: true }
+      ]
+    }, claudeQuotas);
+    wrap.appendChild(claudeCard);
+  }
 
-  const agyCard = buildQuotaGroupCard({
-    className: 'quota-group-agy',
-    glyph: '◈',
-    glyphClass: 'quota-glyph-agy',
-    title: 'AGY',
-    defaultBarColor: '#38bdf8',
-    rows: [
-      { key: 'agy_gemini_5h', label: 'Gemini · 5 小時' },
-      { key: 'agy_gemini_weekly', label: 'Gemini · 每週' },
-      { key: 'agy_3p_weekly', label: 'Claude/GPT · 每週' }
-    ]
-  }, filtered.filter((q) => q.provider === 'agy'));
-
-  wrap.append(claudeCard, agyCard);
+  if (agyQuotas.length > 0) {
+    const agyCard = buildQuotaGroupCard({
+      className: 'quota-group-agy',
+      glyph: '◈',
+      glyphClass: 'quota-glyph-agy',
+      title: 'AGY',
+      defaultBarColor: '#38bdf8',
+      rows: [
+        { key: 'agy_gemini_5h', label: 'Gemini · 5 小時' },
+        { key: 'agy_gemini_weekly', label: 'Gemini · 每週' },
+        { key: 'agy_3p_weekly', label: 'Claude/GPT · 每週' }
+      ]
+    }, agyQuotas);
+    wrap.appendChild(agyCard);
+  }
 }
 
 function renderAiFilters(configList) {
