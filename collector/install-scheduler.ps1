@@ -42,8 +42,15 @@ if (-not (Test-Path $ConfigPath)) {
     Write-Warning "請先複製 config.example.json 至上述路徑並填入 gasUrl 與 token。"
 }
 
-$ActionArgs = "`"$SyncScript`" --config `"$ConfigPath`""
-$Action = New-ScheduledTaskAction -Execute $NodeCmd.Source -Argument $ActionArgs
+$NodeArgs = "`"$SyncScript`" --config `"$ConfigPath`""
+# 直接執行 node.exe 會讓 Windows 開出終端機視窗，每次排程都閃一下。
+# 改由內建 conhost.exe 以 headless 模式執行；找不到時退回直接執行。
+$Conhost = Join-Path $env:SystemRoot "System32\conhost.exe"
+if (Test-Path $Conhost) {
+    $Action = New-ScheduledTaskAction -Execute $Conhost -Argument "--headless `"$($NodeCmd.Source)`" $NodeArgs"
+} else {
+    $Action = New-ScheduledTaskAction -Execute $NodeCmd.Source -Argument $NodeArgs
+}
 $Trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
     -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes) `
     -RepetitionDuration (New-TimeSpan -Days 3650)
