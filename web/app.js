@@ -108,7 +108,8 @@ const DEMO_DATA = {
     { ai_id: 'claude', display_name: 'Claude', enabled: true, track_quota: true, app_scheme: 'claude://' },
     { ai_id: 'duet', display_name: 'Duet', enabled: true, track_quota: false, app_scheme: 'claude://' },
     { ai_id: 'agy', display_name: 'AGY', enabled: true, track_quota: true, app_scheme: '' },
-    { ai_id: 'gemini', display_name: 'Gemini', enabled: true, track_quota: false, app_scheme: 'googlegemini://' },
+    { ai_id: 'gemini', display_name: 'Gemini App', enabled: true, track_quota: false, app_scheme: 'googlegemini://' },
+    { ai_id: 'muse', display_name: 'Muse', enabled: true, track_quota: false, app_scheme: '' },
     { ai_id: 'codex', display_name: 'Codex', enabled: false, track_quota: true, app_scheme: '' }
   ]
 };
@@ -298,7 +299,7 @@ function render() {
 
   document.getElementById('syncMeta').textContent = `最後更新：${formatShortDateTime(data.generated_at)}`;
 
-  renderQuotas(data.quotas || []);
+  renderQuotas(data.quotas || [], data.config || []);
   renderAiFilters(data.config || []);
   renderFeed(data.items || [], data.config || []);
 }
@@ -371,7 +372,7 @@ function buildQuotaGroupCard(opts, quotas) {
   return card;
 }
 
-function renderQuotas(quotas) {
+function renderQuotas(quotas, configList = []) {
   const wrap = document.getElementById('quotaGrid');
   wrap.replaceChildren();
 
@@ -379,7 +380,15 @@ function renderQuotas(quotas) {
   const claudeQuotas = filtered.filter((q) => q.provider === 'claude' && resolveUsedPct(q) !== null);
   const agyQuotas = filtered.filter((q) => q.provider === 'agy');
 
-  if (claudeQuotas.length === 0 && agyQuotas.length === 0) {
+  const untrackedSpecs = [
+    { ai_id: 'gemini', label: '✦ Gemini App', className: 'gemini', status: '充裕 · 無公開 API' },
+    { ai_id: 'muse', label: '✦ Muse', className: 'muse', status: '充裕 · 無公開 API' }
+  ].filter((spec) => {
+    const cfg = (configList || []).find((c) => c.ai_id === spec.ai_id);
+    return cfg && cfg.enabled && !cfg.track_quota;
+  });
+
+  if (claudeQuotas.length === 0 && agyQuotas.length === 0 && untrackedSpecs.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.textContent = '尚無額度快照，請等待電腦排程同步。';
@@ -417,6 +426,24 @@ function renderQuotas(quotas) {
       ]
     }, agyQuotas);
     wrap.appendChild(agyCard);
+  }
+
+  if (untrackedSpecs.length > 0) {
+    const row = document.createElement('div');
+    row.className = 'quota-untracked-row';
+    for (const spec of untrackedSpecs) {
+      const chip = document.createElement('div');
+      chip.className = `quota-untracked-chip ${spec.className}`;
+      const name = document.createElement('span');
+      name.className = 'quota-untracked-name';
+      name.textContent = spec.label;
+      const st = document.createElement('span');
+      st.className = 'quota-untracked-status';
+      st.textContent = spec.status;
+      chip.append(name, st);
+      row.appendChild(chip);
+    }
+    wrap.appendChild(row);
   }
 }
 
@@ -615,7 +642,7 @@ function bindEvents() {
     const aiId = document.getElementById('addAiSelect').value;
     const status = document.getElementById('addStatusSelect').value;
     const summary = document.getElementById('addSummaryInput').value.trim();
-    const displayMap = { claude: 'Claude', duet: 'Duet', agy: 'AGY', gemini: 'Gemini' };
+    const displayMap = { claude: 'Claude', duet: 'Duet', agy: 'AGY', gemini: 'Gemini App', muse: 'Muse' };
 
     try {
       await postAction({
