@@ -9,25 +9,58 @@ const FOLDER_STATUS_MAP = {
   '03_done': { status: 'done', prefix: '[已完成] ' }
 };
 
-const baseName = (fileName) => fileName.replace(/(_result)?\.md$/i, '');
+const GEMINI_RESULT_RE = /^GEMINI_RESULT_/i;
+const isGdocFile = (fileName) => fileName.toLowerCase().endsWith('.gdoc');
+const isGeminiResultFile = (fileName) => GEMINI_RESULT_RE.test(fileName);
+const isResultFile = (fileName) => {
+  const lower = fileName.toLowerCase();
+  if (lower.includes('.bak')) return false;
+  if (lower.endsWith('_result.md')) return true;
+  if (isGeminiResultFile(fileName) && (lower.endsWith('.gdoc') || lower.endsWith('.md'))) return true;
+  return false;
+};
+
+const baseName = (fileName) => fileName
+  .replace(GEMINI_RESULT_RE, '')
+  .replace(/(_result)?\.(md|gdoc)$/i, '');
 
 /** 用檔名雜湊當 id，中文或過長的檔名才不會互撞。原卡與結果檔共用同一個 id。 */
 export function taskItemId(fileName) {
   return `tq_${createHash('sha256').update(baseName(fileName)).digest('hex').slice(0, 16)}`;
 }
 
+function parseFrontmatterLines(lines) {
+  const fm = {};
+  for (const line of lines) {
+    const cleaned = line.replace(/\s+#.*$/, '').trim();
+    const idx = cleaned.indexOf(':');
+    if (idx === -1) continue;
+    fm[cleaned.slice(0, idx).trim().toLowerCase()] = cleaned.slice(idx + 1).trim();
+  }
+  return fm;
+}
+
 function parseFrontmatter(raw) {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const fm = {};
   if (match) {
-    for (const line of match[1].split(/\r?\n/)) {
-      const cleaned = line.replace(/\s+#.*$/, '').trim();
-      const idx = cleaned.indexOf(':');
-      if (idx === -1) continue;
-      fm[cleaned.slice(0, idx).trim().toLowerCase()] = cleaned.slice(idx + 1).trim();
-    }
+    return { fm: parseFrontmatterLines(match[1].split(/\r?\n/)), body: raw.slice(match[0].length) };
   }
-  return { fm, body: match ? raw.slice(match[0].length) : raw };
+
+  // 支援沒有 --- 分隔線的裸 header（例如部分 Muse 任務單）
+  const lines = raw.split(/\r?\n/);
+  const headerLines = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim() || line.trim().startsWith('#')) break;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_-]*\s*:/.test(line.trim())) break;
+    headerLines.push(line);
+    i += 1;
+  }
+  if (headerLines.length > 0) {
+    return { fm: parseFrontmatterLines(headerLines), body: lines.slice(i).join('\n') };
+  }
+  return { fm: {}, body: raw };
 }
 
 /**
@@ -41,19 +74,22 @@ function parseFrontmatter(raw) {
 export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
   const folderMeta = FOLDER_STATUS_MAP[folderName];
   if (!folderMeta) return null;
-  if (!fileName.toLowerCase().endsWith('.md') || fileName.includes('.bak')) {
-    return null;
-  }
-  if (folderName === '03_done' && !fileName.toLowerCase().endsWith('_result.md')) {
+  const lowerName = fileName.toLowerCase();
+  if (lowerName.includes('.bak')) return null;
+  if (folderName === '03_done') {
+    if (!isResultFile(fileName)) return null;
+  } else if (!lowerName.endsWith('.md')) {
     return null;
   }
 
   const { fm, body } = parseFrontmatter(String(content || ''));
-  const original = parseFrontmatter(String(options.originalContent || '')).fm;
+  const origParsed = parseFrontmatter(String(options.originalContent || ''));
+  const original = origParsed.fm;
 
+  const isGeminiRes = isGeminiResultFile(fileName);
   const toVal = String(fm.to || original.to || '').toLowerCase();
   const host = fm.host || original.host || '';
-  const fromVal = String(fm.from || '').toLowerCase();
+  const fromVal = String(fm.from || original.from || '').toLowerCase();
 
   // 停用的 Codex 舊單預設略過
   if (toVal === 'codex' && !options.includeCodex) {
@@ -62,7 +98,13 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
 
   let aiId = 'agy';
   let displayName = 'AGY';
-  if (toVal === 'claude' || (folderName === '03_done' && fromVal === 'claude' && !toVal)) {
+  if (toVal === 'muse') {
+    aiId = 'muse';
+    displayName = 'Muse';
+  } else if (toVal === 'gemini-app' || toVal === 'gemini_app' || toVal === 'gemini app' || (isGeminiRes && !toVal)) {
+    aiId = 'gemini';
+    displayName = 'Gemini App';
+  } else if (toVal === 'claude' || (folderName === '03_done' && fromVal === 'claude' && !toVal && !isGeminiRes)) {
     aiId = 'claude';
     displayName = 'Claude';
   } else if (toVal === 'codex') {
@@ -73,7 +115,7 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
     displayName = 'AGY';
   }
 
-  const titleMatch = body.match(/^#\s+(.+)$/m);
+  const titleMatch = body.match(/^#\s+(.+)$/m) || origParsed.body.match(/^#\s+(.+)$/m);
   const rawTitle = titleMatch ? titleMatch[1].trim() : baseName(fileName);
 
   const phiWhole = checkPhi(`${rawTitle}\n${host}\n${baseName(fileName)}`);
@@ -86,7 +128,7 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
     return { phiBlocked: true, reason: '摘要觸發 PHI 防護', fileName };
   }
 
-  const updatedAt = parseTaskTimestamp(fm.created_at, options.mtimeIso);
+  const updatedAt = parseTaskTimestamp(fm.created_at || fm.created || original.created_at || original.created, options.mtimeIso);
 
   return {
     id: taskItemId(fileName),
@@ -103,10 +145,13 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
 
 function parseTaskTimestamp(createdAt, fallbackIso) {
   if (createdAt) {
-    const normalized = createdAt.replace(' ', 'T');
+    const cleaned = String(createdAt).replace(/\s*\([^)]*\)\s*$/, '').trim();
+    const normalized = cleaned.replace(' ', 'T');
     const candidate = /[+-]\d{2}:\d{2}|Z$/i.test(normalized)
       ? normalized
-      : `${normalized}:00+08:00`;
+      : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(normalized)
+        ? `${normalized}:00+08:00`
+        : `${normalized}+08:00`;
     if (!Number.isNaN(Date.parse(candidate))) {
       return candidate;
     }
@@ -144,8 +189,12 @@ export async function collectTaskQueue(taskQueueDir, hostName, options = {}) {
 
     for (const entry of entries) {
       if (!entry.isFile()) continue;
-      if (!entry.name.toLowerCase().endsWith('.md') || entry.name.includes('.bak')) continue;
-      if (folderName === '03_done' && !entry.name.toLowerCase().endsWith('_result.md')) continue;
+      if (entry.name.toLowerCase().includes('.bak')) continue;
+      if (folderName === '03_done') {
+        if (!isResultFile(entry.name)) continue;
+      } else if (!entry.name.toLowerCase().endsWith('.md')) {
+        continue;
+      }
 
       const fullPath = path.join(dirPath, entry.name);
       try {
@@ -154,7 +203,8 @@ export async function collectTaskQueue(taskQueueDir, hostName, options = {}) {
           continue;
         }
         seenIds.add(taskItemId(entry.name));
-        const content = await fs.readFile(fullPath, 'utf8');
+        // 絕不讀取 .gdoc 內容（可能含帳號 email），僅透過原任務卡解析標題與收件人
+        const content = isGdocFile(entry.name) ? '' : await fs.readFile(fullPath, 'utf8');
         const originalContent = folderName === '03_done'
           ? await readOriginalCard(taskQueueDir, entry.name)
           : '';
@@ -180,9 +230,9 @@ export async function collectTaskQueue(taskQueueDir, hostName, options = {}) {
   return { items: [...itemsById.values()], warnings, seenIds, complete };
 }
 
-/** 結果檔先寫入、原卡後移動，所以兩個資料夾都要找。 */
+/** 結果檔先寫入、原卡後移動（且 Gemini App 不搬卡），所以三個資料夾都要找。 */
 async function readOriginalCard(taskQueueDir, resultName) {
-  for (const folder of ['03_done', '02_in_progress']) {
+  for (const folder of ['03_done', '02_in_progress', '01_inbox']) {
     try {
       return await fs.readFile(path.join(taskQueueDir, folder, `${baseName(resultName)}.md`), 'utf8');
     } catch {
