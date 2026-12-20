@@ -108,8 +108,7 @@ const DEMO_DATA = {
     { ai_id: 'claude', display_name: 'Claude', enabled: true, track_quota: true, app_scheme: 'claude://' },
     { ai_id: 'duet', display_name: 'Duet', enabled: true, track_quota: false, app_scheme: 'claude://' },
     { ai_id: 'agy', display_name: 'AGY', enabled: true, track_quota: true, app_scheme: '' },
-    { ai_id: 'gemini', display_name: 'Gemini App', enabled: true, track_quota: false, app_scheme: 'googlegemini://' },
-    { ai_id: 'muse', display_name: 'Muse', enabled: true, track_quota: false, app_scheme: '' },
+    { ai_id: 'gemini', display_name: 'Gemini', enabled: true, track_quota: false, app_scheme: 'googlegemini://' },
     { ai_id: 'codex', display_name: 'Codex', enabled: false, track_quota: true, app_scheme: '' }
   ]
 };
@@ -616,7 +615,7 @@ function bindEvents() {
     const aiId = document.getElementById('addAiSelect').value;
     const status = document.getElementById('addStatusSelect').value;
     const summary = document.getElementById('addSummaryInput').value.trim();
-    const displayMap = { claude: 'Claude', duet: 'Duet', agy: 'AGY', gemini: 'Gemini App', muse: 'Muse' };
+    const displayMap = { claude: 'Claude', duet: 'Duet', agy: 'AGY', gemini: 'Gemini' };
 
     try {
       await postAction({
