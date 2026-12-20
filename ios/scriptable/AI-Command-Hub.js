@@ -539,53 +539,15 @@ function buildWidget(data, cfg) {
     ]
   });
 
-  // 2.5 無公開 API 額度狀態條（Gemini App / Muse，僅在 config 啟用時顯示）
-  const cfgList = data.config || [];
-  const untrackedPills = [
-    { ai_id: 'gemini', label: '✦ Gemini App', bgHex: '#142E24', borderHex: '#4ADE80', accentHex: '#4ADE80' },
-    { ai_id: 'muse', label: '✦ Muse', bgHex: '#30182E', borderHex: '#F472B6', accentHex: '#F472B6' }
-  ].filter((spec) => {
-    const c = cfgList.find((row) => row.ai_id === spec.ai_id);
-    return c ? (c.enabled && !c.track_quota) : false;
-  });
-
-  if (untrackedPills.length > 0) {
-    widget.addSpacer(6);
-    const pillRow = widget.addStack();
-    pillRow.layoutHorizontally();
-    pillRow.spacing = 6;
-
-    for (const pill of untrackedPills) {
-      const box = pillRow.addStack();
-      box.layoutHorizontally();
-      box.centerAlignContent();
-      box.backgroundColor = new Color(pill.bgHex);
-      box.borderColor = new Color(pill.borderHex, 0.5);
-      box.borderWidth = 1;
-      box.cornerRadius = 10;
-      box.setPadding(5, 8, 5, 8);
-
-      const n = box.addText(pill.label);
-      n.font = Font.semiboldSystemFont(10);
-      n.textColor = new Color(pill.accentHex);
-
-      box.addSpacer();
-
-      const s = box.addText('充裕(無API)');
-      s.font = Font.mediumSystemFont(9);
-      s.textColor = new Color('#CBD5E1');
-    }
-  }
-
-  // 3. 下方各 AI 最新紀錄（確保加上無 API 狀態條後在 iPhone 14 上零截斷，橘色等你回覆置頂）
+  // 3. 下方各 AI 最新紀錄（方案一空間充足，顯示最多 4 筆，橘色等你回覆置頂）
   if (!quotaOnly) {
-    widget.addSpacer(7);
+    widget.addSpacer(8);
     const secTitle = widget.addText('各 AI 最新紀錄');
     secTitle.font = Font.semiboldSystemFont(11);
     secTitle.textColor = new Color('#CBD5E1');
     widget.addSpacer(5);
 
-    const maxCards = showClaudeQuota ? 2 : (untrackedPills.length > 0 ? 3 : 4);
+    const maxCards = showClaudeQuota ? 2 : 4;
     const visibleItems = items.slice(0, maxCards);
     for (let i = 0; i < visibleItems.length; i += 1) {
       const item = visibleItems[i];

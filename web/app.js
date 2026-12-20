@@ -299,7 +299,7 @@ function render() {
 
   document.getElementById('syncMeta').textContent = `最後更新：${formatShortDateTime(data.generated_at)}`;
 
-  renderQuotas(data.quotas || [], data.config || []);
+  renderQuotas(data.quotas || []);
   renderAiFilters(data.config || []);
   renderFeed(data.items || [], data.config || []);
 }
@@ -372,7 +372,7 @@ function buildQuotaGroupCard(opts, quotas) {
   return card;
 }
 
-function renderQuotas(quotas, configList = []) {
+function renderQuotas(quotas) {
   const wrap = document.getElementById('quotaGrid');
   wrap.replaceChildren();
 
@@ -380,15 +380,7 @@ function renderQuotas(quotas, configList = []) {
   const claudeQuotas = filtered.filter((q) => q.provider === 'claude' && resolveUsedPct(q) !== null);
   const agyQuotas = filtered.filter((q) => q.provider === 'agy');
 
-  const untrackedSpecs = [
-    { ai_id: 'gemini', label: '✦ Gemini App', className: 'gemini', status: '充裕 · 無公開 API' },
-    { ai_id: 'muse', label: '✦ Muse', className: 'muse', status: '充裕 · 無公開 API' }
-  ].filter((spec) => {
-    const cfg = (configList || []).find((c) => c.ai_id === spec.ai_id);
-    return cfg && cfg.enabled && !cfg.track_quota;
-  });
-
-  if (claudeQuotas.length === 0 && agyQuotas.length === 0 && untrackedSpecs.length === 0) {
+  if (claudeQuotas.length === 0 && agyQuotas.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.textContent = '尚無額度快照，請等待電腦排程同步。';
@@ -426,24 +418,6 @@ function renderQuotas(quotas, configList = []) {
       ]
     }, agyQuotas);
     wrap.appendChild(agyCard);
-  }
-
-  if (untrackedSpecs.length > 0) {
-    const row = document.createElement('div');
-    row.className = 'quota-untracked-row';
-    for (const spec of untrackedSpecs) {
-      const chip = document.createElement('div');
-      chip.className = `quota-untracked-chip ${spec.className}`;
-      const name = document.createElement('span');
-      name.className = 'quota-untracked-name';
-      name.textContent = spec.label;
-      const st = document.createElement('span');
-      st.className = 'quota-untracked-status';
-      st.textContent = spec.status;
-      chip.append(name, st);
-      row.appendChild(chip);
-    }
-    wrap.appendChild(row);
   }
 }
 
