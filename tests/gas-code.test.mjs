@@ -143,3 +143,21 @@ test('公式前面有空白時也以純文字寫入', () => {
   upsert(gas, item('a', { source_host: '\t=1+1' }));
   assert.equal(gas.raw.status_feed[1][6], "'\t=1+1");
 });
+
+test('dashboard 回傳 latest_per_slot：不同電腦同 Agent 不互蓋，同槽位 waiting 優先於 done', () => {
+  const gas = createGas();
+  upsert(
+    gas,
+    item('c_pc1_wait', { ai_id: 'claude', source_host: 'PC-A', status: 'waiting', updated_at: '2026-12-21T01:00:00Z' }),
+    item('c_pc1_done', { ai_id: 'claude', source_host: 'PC-A', status: 'done', updated_at: '2026-12-21T02:00:00Z' }),
+    item('c_pc2_done', { ai_id: 'claude', source_host: 'PC-B', status: 'done', updated_at: '2026-12-21T01:30:00Z' }),
+    item('m_cloud_done', { ai_id: 'muse', source_host: 'CLOUD', status: 'done', updated_at: '2026-12-21T01:40:00Z' })
+  );
+  const dash = gas.get({ action: 'dashboard' });
+  assert.equal(dash.ok, true);
+  assert.equal(dash.latest_per_slot.length, 3);
+  const bySlot = Object.fromEntries(dash.latest_per_slot.map((x) => [`${x.source_host}::${x.ai_id}`, x]));
+  assert.equal(bySlot['PC-A::claude'].id, 'c_pc1_wait');
+  assert.equal(bySlot['PC-B::claude'].id, 'c_pc2_done');
+  assert.equal(bySlot['CLOUD::muse'].id, 'm_cloud_done');
+});

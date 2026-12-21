@@ -264,10 +264,56 @@ html, body {
   transition: width 0.25s ease;
 }
 
+.filter-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.host-filters,
 .ai-filters {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.view-toggle {
+  display: flex;
+  gap: 6px;
+}
+
+.host-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.host-section + .host-section {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.host-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.host-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.host-section-count {
+  font-size: 11px;
+  color: var(--dim);
 }
 
 .chip {

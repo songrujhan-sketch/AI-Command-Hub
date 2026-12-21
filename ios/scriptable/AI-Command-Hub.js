@@ -384,30 +384,55 @@ function addBadgeCircle(parent, meta, size = 22) {
   circle.addSpacer();
 }
 
+function formatHostLabel(sourceHost) {
+  const s = String(sourceHost || '').trim();
+  if (!s) return '共用';
+  const lower = s.toLowerCase();
+  if (lower === 'cloud' || lower === 'geminiapp' || lower === 'web' || lower === 'schedule') return '雲端';
+  if (lower === 'any' || lower === 'shared') return '共用';
+  return s;
+}
+
 function buildDisplayItems(data) {
   const combined = [];
-  const seen = new Set();
-  const pushUnique = (list) => {
-    for (const it of list || []) {
-      if (!it) continue;
-      const key = it.id || `${it.ai_id || ''}::${it.summary || ''}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      combined.push(it);
-    }
-  };
-  pushUnique(data.latest_per_ai);
-  if (combined.length < 4) {
-    pushUnique(data.items);
-  }
-  combined.sort((a, b) => {
+  const seenIds = new Set();
+  const seenSlots = new Set();
+
+  const sortCmp = (a, b) => {
     const pa = STATUS_ORDER[a.status] ?? 9;
     const pb = STATUS_ORDER[b.status] ?? 9;
     if (pa !== pb) return pa - pb;
     const ta = Date.parse(a.updated_at || '') || 0;
     const tb = Date.parse(b.updated_at || '') || 0;
     return tb - ta;
-  });
+  };
+
+  // 優先使用 GAS 回傳的 latest_per_slot；若尚未部署新版則由 items 依 (環境::ai_id) 去重
+  const slotSource = (data.latest_per_slot && data.latest_per_slot.length > 0)
+    ? data.latest_per_slot
+    : [...(data.items || [])].sort(sortCmp);
+
+  for (const it of slotSource) {
+    if (!it) continue;
+    const slotKey = `${formatHostLabel(it.source_host)}::${it.ai_id || ''}`;
+    if (seenSlots.has(slotKey)) continue;
+    seenSlots.add(slotKey);
+    const idKey = it.id || `${slotKey}::${it.summary || ''}`;
+    seenIds.add(idKey);
+    combined.push(it);
+  }
+
+  if (combined.length < 4) {
+    for (const it of [...(data.items || [])].sort(sortCmp)) {
+      if (!it) continue;
+      const idKey = it.id || `${it.ai_id || ''}::${it.summary || ''}`;
+      if (seenIds.has(idKey)) continue;
+      seenIds.add(idKey);
+      combined.push(it);
+    }
+  }
+
+  combined.sort(sortCmp);
   return combined;
 }
 
@@ -571,7 +596,8 @@ function buildWidget(data, cfg) {
       const rowTop = body.addStack();
       rowTop.layoutHorizontally();
       rowTop.centerAlignContent();
-      const nameTxt = rowTop.addText(`${item.display_name || item.ai_id} ${meta.label}`);
+      const hostLabel = formatHostLabel(item.source_host);
+      const nameTxt = rowTop.addText(`${hostLabel} · ${item.display_name || item.ai_id} ${meta.label}`);
       nameTxt.font = Font.semiboldSystemFont(11);
       nameTxt.textColor = Color.white();
       rowTop.addSpacer();
