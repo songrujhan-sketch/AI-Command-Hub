@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { sanitizeSummary } from '../phi-guard.mjs';
+import { normalizeHost } from '../host-utils.mjs';
 
 function toIsoReset(val) {
   if (val === undefined || val === null || val === '') return '';
@@ -79,7 +80,7 @@ async function readQuotas(statePath, hostName, nowMs) {
   return quotas;
 }
 
-async function readSessions(sessionsDir, hostName, nowMs, maxAgeHours) {
+async function readSessions(sessionsDir, hostName, nowMs, maxAgeHours, hostAliases = {}) {
   let names;
   try {
     names = (await fs.readdir(sessionsDir)).filter((n) => n.endsWith('.json'));
@@ -101,7 +102,7 @@ async function readSessions(sessionsDir, hostName, nowMs, maxAgeHours) {
     const summary = sanitizeSummary(data.summary, 110);
     if (!summary || !['waiting', 'in_progress', 'done'].includes(data.status)) continue;
 
-    const host = data.source_host || hostName;
+    const host = normalizeHost(data.source_host || hostName, hostAliases) || hostName;
     const sessionId = path.basename(name, '.json');
     items.push({
       id: `claude_${host}_${sessionId}`.slice(0, 64),
@@ -126,10 +127,11 @@ async function readSessions(sessionsDir, hostName, nowMs, maxAgeHours) {
  * @param {string} [nowIso]
  * @param {number} [maxAgeHours=72] 超過這個時間沒有動靜的對話不再回報
  */
-export async function readClaudeLocalState(statePath, hostName, nowIso = new Date().toISOString(), maxAgeHours = 72) {
+export async function readClaudeLocalState(statePath, hostName, nowIso = new Date().toISOString(), maxAgeHours = 72, hostAliases = {}) {
   if (!statePath) return { quotas: [], items: [], complete: false };
   const nowMs = Date.parse(nowIso);
-  const quotas = await readQuotas(statePath, hostName, nowMs);
+  const resolvedHost = normalizeHost(hostName, hostAliases) || hostName;
+  const quotas = await readQuotas(statePath, resolvedHost, nowMs);
   const sessionsDir = path.join(path.dirname(statePath), 'claude-sessions');
-  return { quotas, ...await readSessions(sessionsDir, hostName, nowMs, maxAgeHours) };
+  return { quotas, ...await readSessions(sessionsDir, resolvedHost, nowMs, maxAgeHours, hostAliases) };
 }

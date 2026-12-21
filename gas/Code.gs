@@ -182,6 +182,7 @@ function buildDashboard_(ss) {
 
   // 每個已啟用的 AI 挑出最新（或優先度最高）的一筆
   var latestByAi = {};
+  var latestBySlot = {};
   for (var k = 0; k < activeItems.length; k++) {
     var rec = activeItems[k];
     var existing = latestByAi[rec.ai_id];
@@ -194,11 +195,28 @@ function buildDashboard_(ss) {
         latestByAi[rec.ai_id] = rec;
       }
     }
+
+    var slotHost = String(rec.source_host || 'ANY').trim().toUpperCase() || 'ANY';
+    var slotKey = slotHost + '::' + rec.ai_id;
+    var existingSlot = latestBySlot[slotKey];
+    if (!existingSlot) {
+      latestBySlot[slotKey] = rec;
+    } else {
+      // 同一 (環境, Agent) 槽位內依狀態優先度 (waiting > in_progress > done)，同狀態依時間降冪
+      if (sortStatusItems_(rec, existingSlot) < 0) {
+        latestBySlot[slotKey] = rec;
+      }
+    }
   }
   var latestPerAi = Object.keys(latestByAi).map(function (key) {
     return latestByAi[key];
   });
   latestPerAi.sort(sortStatusItems_);
+
+  var latestPerSlot = Object.keys(latestBySlot).map(function (key) {
+    return latestBySlot[key];
+  });
+  latestPerSlot.sort(sortStatusItems_);
 
   var quotas = [];
   for (var q = 0; q < quotaData.rows.length; q++) {
@@ -232,7 +250,8 @@ function buildDashboard_(ss) {
     generated_at: nowTaipeiIso_(),
     counts: counts,
     latest_per_ai: latestPerAi,
-    items: activeItems.slice(0, 30),
+    latest_per_slot: latestPerSlot,
+    items: activeItems.slice(0, 60),
     quotas: quotas,
     config: configList
   };

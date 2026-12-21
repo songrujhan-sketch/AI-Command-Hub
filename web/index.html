@@ -58,7 +58,14 @@
 
     <section class="panel" aria-label="各 AI 狀態">
       <div class="panel-header">
-        <h2>各 AI 最新紀錄</h2>
+        <h2>各環境 × AI 狀態</h2>
+        <div class="view-toggle" role="group" aria-label="檢視模式">
+          <button id="viewGroupedBtn" class="chip active" type="button">分組</button>
+          <button id="viewFlatBtn" class="chip" type="button">總表</button>
+        </div>
+      </div>
+      <div class="filter-stack">
+        <div id="hostFilters" class="host-filters"></div>
         <div id="aiFilters" class="ai-filters"></div>
       </div>
       <div id="feedList" class="feed-list"></div>
@@ -114,6 +121,15 @@
           <option value="agy">AGY</option>
           <option value="gemini">Gemini App</option>
           <option value="muse">Muse</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>執行環境</span>
+        <select id="addHostSelect">
+          <option value="CLOUD">雲端</option>
+          <option value="ANY">共用</option>
+          <option value="iPhone">iPhone</option>
         </select>
       </label>
 

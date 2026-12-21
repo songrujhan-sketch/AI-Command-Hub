@@ -12,6 +12,7 @@ import { collectAgyUsage } from './parsers/agy-usage.mjs';
 import { collectTaskQueue } from './parsers/task-queue.mjs';
 import { readClaudeLocalState } from './parsers/claude-local.mjs';
 import { collectCodexStub } from './parsers/codex-stub.mjs';
+import { normalizeHost } from './host-utils.mjs';
 import { planSync, commitSent, commitArchived, forget, loadState, saveState } from './sync-state.mjs';
 
 function parseArgs(argv) {
@@ -40,7 +41,8 @@ async function loadConfig(configPath) {
     claudeStatePath: path.join(os.homedir(), '.ai-command-hub', 'claude-state.json'),
     syncStatePath: path.join(os.homedir(), '.ai-command-hub', 'sync-state.json'),
     maxDoneAgeHours: 72,
-    codexEnabled: false
+    codexEnabled: false,
+    hostAliases: {}
   };
 
   try {
@@ -89,15 +91,17 @@ async function postToGas(gasUrl, bodyObj) {
 export async function runSync(options = {}) {
   const nowIso = new Date().toISOString();
   const cfg = await loadConfig(options.configPath);
-  const hostName = cfg.hostName || os.hostname();
+  const hostAliases = cfg.hostAliases || {};
+  const hostName = normalizeHost(cfg.hostName || os.hostname(), hostAliases) || os.hostname();
 
   const [agyResult, taskResult, claudeResult, codexResult] = await Promise.all([
     collectAgyUsage(hostName, nowIso),
     collectTaskQueue(cfg.taskQueueDir, hostName, {
       includeCodex: Boolean(cfg.codexEnabled),
-      maxDoneAgeHours: cfg.maxDoneAgeHours
+      maxDoneAgeHours: cfg.maxDoneAgeHours,
+      hostAliases
     }),
-    readClaudeLocalState(cfg.claudeStatePath, hostName, nowIso, cfg.maxDoneAgeHours),
+    readClaudeLocalState(cfg.claudeStatePath, hostName, nowIso, cfg.maxDoneAgeHours, hostAliases),
     collectCodexStub({ enabled: Boolean(cfg.codexEnabled) })
   ]);
 

@@ -4,5 +4,8 @@
   "hostName": "WORKSTATION-1",
   "taskQueueDir": "",
   "maxDoneAgeHours": 72,
-  "codexEnabled": false
+  "codexEnabled": false,
+  "hostAliases": {
+    "WORKSTATION-2-RAW": "WORKSTATION-2"
+  }
 }

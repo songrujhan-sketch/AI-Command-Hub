@@ -4,47 +4,67 @@ const STORAGE_CACHE_KEY = 'ai_command_hub_cache_v1';
 const DEMO_DATA = {
   ok: true,
   generated_at: new Date().toISOString(),
-  counts: { waiting: 1, in_progress: 1, done: 2 },
+  counts: { waiting: 2, in_progress: 1, done: 3 },
   items: [
     {
       id: 'demo_1',
       ai_id: 'claude',
       display_name: 'Claude',
       status: 'waiting',
-      summary: '已完成 AI Command Hub 規格審查，等待你確認是否套用 Hooks',
+      summary: '已完成規格審查，等待確認是否套用設定',
       updated_at: new Date(Date.now() - 12 * 60000).toISOString(),
       source_host: 'PC-1',
       action_url: 'claude://'
     },
     {
       id: 'demo_2',
-      ai_id: 'duet',
-      display_name: 'Duet',
-      status: 'in_progress',
-      summary: '整理今日郵件待辦與投資追蹤表更新摘要',
-      updated_at: new Date(Date.now() - 28 * 60000).toISOString(),
-      source_host: 'Cloud',
-      action_url: 'claude://'
+      ai_id: 'agy',
+      display_name: 'AGY',
+      status: 'waiting',
+      summary: '[待領任務] 本機工作站設定差異檢查',
+      updated_at: new Date(Date.now() - 20 * 60000).toISOString(),
+      source_host: 'PC-2',
+      action_url: ''
     },
     {
       id: 'demo_3',
+      ai_id: 'duet',
+      display_name: 'Claude Duet',
+      status: 'in_progress',
+      summary: '整理今日郵件待辦與追蹤表更新摘要',
+      updated_at: new Date(Date.now() - 28 * 60000).toISOString(),
+      source_host: 'CLOUD',
+      action_url: 'claude://'
+    },
+    {
+      id: 'demo_4',
       ai_id: 'agy',
       display_name: 'AGY',
       status: 'done',
-      summary: '[已完成] AI Command Hub MVP 建置與自動化測試通過',
+      summary: '[已完成] AI Command Hub 建置與自動化測試通過',
       updated_at: new Date(Date.now() - 45 * 60000).toISOString(),
       source_host: 'PC-1',
       action_url: ''
     },
     {
-      id: 'demo_4',
+      id: 'demo_5',
       ai_id: 'gemini',
-      display_name: 'Gemini',
+      display_name: 'Gemini App',
       status: 'done',
-      summary: '定期排程巡檢：目前無新異動項目',
-      updated_at: new Date(Date.now() - 180 * 60000).toISOString(),
-      source_host: 'Schedule',
+      summary: '[已完成] 定期文獻對照查核完成',
+      updated_at: new Date(Date.now() - 90 * 60000).toISOString(),
+      source_host: 'CLOUD',
       action_url: 'googlegemini://'
+    },
+    {
+      id: 'demo_6',
+      ai_id: 'muse',
+      display_name: 'Muse',
+      status: 'done',
+      summary: '[已完成] 排程巡檢清單回報',
+      updated_at: new Date(Date.now() - 120 * 60000).toISOString(),
+      source_host: 'CLOUD',
+      action_url: ''
     }
   ],
   quotas: [
@@ -118,7 +138,9 @@ const state = {
   cfg: loadLocalCfg(),
   dashboard: structuredClone(DEMO_DATA),
   statusFilter: 'all',
-  aiFilter: 'all'
+  hostFilter: 'all',
+  aiFilter: 'all',
+  viewMode: 'grouped'
 };
 
 function loadLocalCfg() {
@@ -300,8 +322,70 @@ function render() {
   document.getElementById('syncMeta').textContent = `最後更新：${formatShortDateTime(data.generated_at)}`;
 
   renderQuotas(data.quotas || []);
+  renderHostFilters(data.items || []);
   renderAiFilters(data.config || []);
   renderFeed(data.items || [], data.config || []);
+}
+
+function hostGroupKey(sourceHost) {
+  const s = String(sourceHost || '').trim();
+  if (!s) return 'ANY';
+  const lower = s.toLowerCase();
+  if (lower === 'cloud' || lower === 'geminiapp' || lower === 'web' || lower === 'schedule') return 'CLOUD';
+  if (lower === 'any' || lower === 'shared') return 'ANY';
+  return s;
+}
+
+function hostDisplayName(key) {
+  if (key === 'CLOUD') return '雲端';
+  if (key === 'ANY') return '共用';
+  return key;
+}
+
+function hostIcon(key) {
+  if (key === 'CLOUD') return '☁️';
+  if (key === 'ANY') return '📦';
+  return '🖥️';
+}
+
+function hostSortOrder(a, b) {
+  const rank = (k) => (k === 'CLOUD' ? 1 : k === 'ANY' ? 2 : 0);
+  const ra = rank(a);
+  const rb = rank(b);
+  if (ra !== rb) return ra - rb;
+  return a.localeCompare(b);
+}
+
+function renderHostFilters(items) {
+  const wrap = document.getElementById('hostFilters');
+  wrap.replaceChildren();
+
+  const keys = Array.from(new Set(items.map((it) => hostGroupKey(it.source_host)))).sort(hostSortOrder);
+  if (state.hostFilter !== 'all' && !keys.includes(state.hostFilter)) {
+    state.hostFilter = 'all';
+  }
+
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = `chip${state.hostFilter === 'all' ? ' active' : ''}`;
+  allBtn.textContent = '全部環境';
+  allBtn.addEventListener('click', () => {
+    state.hostFilter = 'all';
+    render();
+  });
+  wrap.appendChild(allBtn);
+
+  for (const key of keys) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `chip${state.hostFilter === key ? ' active' : ''}`;
+    btn.textContent = `${hostIcon(key)} ${hostDisplayName(key)}`;
+    btn.addEventListener('click', () => {
+      state.hostFilter = key;
+      render();
+    });
+    wrap.appendChild(btn);
+  }
 }
 
 function buildQuotaGroupCard(opts, quotas) {
@@ -449,6 +533,82 @@ function renderAiFilters(configList) {
   }
 }
 
+function createFeedCardElement(item, schemeMap) {
+  const meta = statusDisplay(item.status);
+  const hostKey = hostGroupKey(item.source_host);
+  const hostLabel = hostDisplayName(hostKey);
+
+  const card = document.createElement('article');
+  card.className = 'feed-card';
+
+  const dot = document.createElement('div');
+  dot.className = `status-dot ${item.status}`;
+  dot.textContent = meta.symbol;
+
+  const body = document.createElement('div');
+  body.className = 'feed-body';
+
+  const top = document.createElement('div');
+  top.className = 'feed-top';
+  const title = document.createElement('span');
+  title.className = 'feed-title';
+  title.textContent = `${hostLabel} · ${item.display_name || item.ai_id} ${meta.label}`;
+  const dt = document.createElement('span');
+  dt.className = 'feed-date';
+  dt.textContent = formatShortDateTime(item.updated_at);
+  top.append(title, dt);
+
+  const summary = document.createElement('div');
+  summary.className = 'feed-summary';
+  summary.textContent = item.summary || '（無摘要）';
+
+  const actions = document.createElement('div');
+  actions.className = 'feed-actions';
+
+  if (item.status !== 'done') {
+    const doneBtn = document.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.className = 'mini-btn';
+    doneBtn.textContent = '標記已完成';
+    doneBtn.addEventListener('click', async () => {
+      try {
+        await postAction({ action: 'mark_status', id: item.id, status: 'done' });
+        showToast('已更新為已完成');
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+    actions.appendChild(doneBtn);
+  }
+
+  const archiveBtn = document.createElement('button');
+  archiveBtn.type = 'button';
+  archiveBtn.className = 'mini-btn';
+  archiveBtn.textContent = '歸檔';
+  archiveBtn.addEventListener('click', async () => {
+    try {
+      await postAction({ action: 'mark_status', id: item.id, archived: true });
+      showToast('已歸檔');
+    } catch (e) {
+      showToast(e.message);
+    }
+  });
+  actions.appendChild(archiveBtn);
+
+  const targetUrl = item.action_url || schemeMap.get(item.ai_id) || '';
+  if (isSafeScheme(targetUrl)) {
+    const openLink = document.createElement('a');
+    openLink.className = 'mini-btn';
+    openLink.href = targetUrl;
+    openLink.textContent = '開啟 App';
+    actions.appendChild(openLink);
+  }
+
+  body.append(top, summary, actions);
+  card.append(dot, body);
+  return card;
+}
+
 function renderFeed(items, configList) {
   const list = document.getElementById('feedList');
   list.replaceChildren();
@@ -456,6 +616,7 @@ function renderFeed(items, configList) {
   const schemeMap = new Map(configList.map((c) => [c.ai_id, c.app_scheme || '']));
   const filtered = items.filter((it) => {
     if (state.statusFilter !== 'all' && it.status !== state.statusFilter) return false;
+    if (state.hostFilter !== 'all' && hostGroupKey(it.source_host) !== state.hostFilter) return false;
     if (state.aiFilter !== 'all' && it.ai_id !== state.aiFilter) return false;
     return true;
   });
@@ -468,81 +629,46 @@ function renderFeed(items, configList) {
     return;
   }
 
+  if (state.viewMode === 'flat') {
+    for (const item of filtered) {
+      list.appendChild(createFeedCardElement(item, schemeMap));
+    }
+    return;
+  }
+
+  const groups = new Map();
   for (const item of filtered) {
-    const meta = statusDisplay(item.status);
-    const card = document.createElement('article');
-    card.className = 'feed-card';
+    const key = hostGroupKey(item.source_host);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  const sortedKeys = Array.from(groups.keys()).sort(hostSortOrder);
 
-    const dot = document.createElement('div');
-    dot.className = `status-dot ${item.status}`;
-    dot.textContent = meta.symbol;
+  for (const key of sortedKeys) {
+    const groupItems = groups.get(key);
+    const waitingCnt = groupItems.filter((x) => x.status === 'waiting').length;
 
-    const body = document.createElement('div');
-    body.className = 'feed-body';
+    const section = document.createElement('div');
+    section.className = 'host-section';
 
-    const top = document.createElement('div');
-    top.className = 'feed-top';
-    const title = document.createElement('span');
-    title.className = 'feed-title';
-    title.textContent = `${item.display_name || item.ai_id} ${meta.label}`;
-    const dt = document.createElement('span');
-    dt.className = 'feed-date';
-    dt.textContent = formatShortDateTime(item.updated_at);
-    top.append(title, dt);
+    const head = document.createElement('div');
+    head.className = 'host-section-head';
+    const badge = document.createElement('span');
+    badge.className = 'host-badge';
+    badge.textContent = `${hostIcon(key)} ${hostDisplayName(key)}`;
 
-    const summary = document.createElement('div');
-    summary.className = 'feed-summary';
-    summary.textContent = item.summary || '（無摘要）';
+    const countSpan = document.createElement('span');
+    countSpan.className = 'host-section-count';
+    countSpan.textContent = waitingCnt > 0
+      ? `等你回覆 ${waitingCnt} · 共 ${groupItems.length} 筆`
+      : `共 ${groupItems.length} 筆`;
+    head.append(badge, countSpan);
+    section.appendChild(head);
 
-    const sub = document.createElement('div');
-    sub.className = 'feed-meta';
-    sub.textContent = `來源：${item.source_host || '本機/雲端'}`;
-
-    const actions = document.createElement('div');
-    actions.className = 'feed-actions';
-
-    if (item.status !== 'done') {
-      const doneBtn = document.createElement('button');
-      doneBtn.type = 'button';
-      doneBtn.className = 'mini-btn';
-      doneBtn.textContent = '標記已完成';
-      doneBtn.addEventListener('click', async () => {
-        try {
-          await postAction({ action: 'mark_status', id: item.id, status: 'done' });
-          showToast('已更新為已完成');
-        } catch (e) {
-          showToast(e.message);
-        }
-      });
-      actions.appendChild(doneBtn);
+    for (const item of groupItems) {
+      section.appendChild(createFeedCardElement(item, schemeMap));
     }
-
-    const archiveBtn = document.createElement('button');
-    archiveBtn.type = 'button';
-    archiveBtn.className = 'mini-btn';
-    archiveBtn.textContent = '歸檔';
-    archiveBtn.addEventListener('click', async () => {
-      try {
-        await postAction({ action: 'mark_status', id: item.id, archived: true });
-        showToast('已歸檔');
-      } catch (e) {
-        showToast(e.message);
-      }
-    });
-    actions.appendChild(archiveBtn);
-
-    const targetUrl = item.action_url || schemeMap.get(item.ai_id) || '';
-    if (isSafeScheme(targetUrl)) {
-      const openLink = document.createElement('a');
-      openLink.className = 'mini-btn';
-      openLink.href = targetUrl;
-      openLink.textContent = '開啟 App';
-      actions.appendChild(openLink);
-    }
-
-    body.append(top, summary, sub, actions);
-    card.append(dot, body);
-    list.appendChild(card);
+    list.appendChild(section);
   }
 }
 
@@ -581,6 +707,21 @@ function bindEvents() {
     });
   });
 
+  const groupedBtn = document.getElementById('viewGroupedBtn');
+  const flatBtn = document.getElementById('viewFlatBtn');
+  groupedBtn.addEventListener('click', () => {
+    state.viewMode = 'grouped';
+    groupedBtn.classList.add('active');
+    flatBtn.classList.remove('active');
+    render();
+  });
+  flatBtn.addEventListener('click', () => {
+    state.viewMode = 'flat';
+    flatBtn.classList.add('active');
+    groupedBtn.classList.remove('active');
+    render();
+  });
+
   document.getElementById('refreshBtn').addEventListener('click', () => {
     fetchDashboard();
     showToast('已重新同步');
@@ -614,9 +755,10 @@ function bindEvents() {
   document.getElementById('addForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const aiId = document.getElementById('addAiSelect').value;
+    const sourceHost = document.getElementById('addHostSelect').value || 'iPhone';
     const status = document.getElementById('addStatusSelect').value;
     const summary = document.getElementById('addSummaryInput').value.trim();
-    const displayMap = { claude: 'Claude', duet: 'Duet', agy: 'AGY', gemini: 'Gemini App', muse: 'Muse' };
+    const displayMap = { claude: 'Claude', duet: 'Claude Duet', agy: 'AGY', gemini: 'Gemini App', muse: 'Muse' };
 
     try {
       await postAction({
@@ -626,7 +768,7 @@ function bindEvents() {
           display_name: displayMap[aiId] || aiId,
           status,
           summary,
-          source_host: 'iPhone'
+          source_host: sourceHost
         }
       });
       document.getElementById('addSummaryInput').value = '';

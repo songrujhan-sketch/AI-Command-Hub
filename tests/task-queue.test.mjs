@@ -154,3 +154,22 @@ test('支援 Gemini App 任務單與 03_done 的 .gdoc 結果檔（不讀取 .gd
     assert.equal(doneRes.warnings.length, 0);
   });
 });
+
+test('環境歸屬：雲端強制 CLOUD、to:claude+CLOUD 轉 duet、未填 host 歸 ANY、支援 hostAliases', () => {
+  const museItem = parseTaskMarkdown('from: claude\nto: muse\n\n# 排程', 'm.md', '01_inbox', { hostName: 'PC-1' });
+  assert.equal(museItem.source_host, 'CLOUD');
+
+  const duetItem = parseTaskMarkdown('---\nfrom: claude\nto: claude\nhost: CLOUD\n---\n# 彙整\n', 'd.md', '01_inbox', { hostName: 'PC-1' });
+  assert.equal(duetItem.ai_id, 'duet');
+  assert.equal(duetItem.display_name, 'Claude Duet');
+  assert.equal(duetItem.source_host, 'CLOUD');
+
+  const sharedItem = parseTaskMarkdown('---\nfrom: claude\nto: antigravity\n---\n# 不限電腦\n', 'a.md', '01_inbox', { hostName: 'PC-1' });
+  assert.equal(sharedItem.source_host, 'ANY');
+
+  const aliasedItem = parseTaskMarkdown('---\nfrom: claude\nto: antigravity\nhost: PC-RAW-2\n---\n# 特定電腦\n', 'b.md', '01_inbox', {
+    hostName: 'PC-1',
+    hostAliases: { 'PC-RAW-2': 'PC-2' }
+  });
+  assert.equal(aliasedItem.source_host, 'PC-2');
+});

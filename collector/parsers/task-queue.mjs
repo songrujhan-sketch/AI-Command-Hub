@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { checkPhi, sanitizeSummary } from '../phi-guard.mjs';
+import { normalizeHost } from '../host-utils.mjs';
 
 const FOLDER_STATUS_MAP = {
   '01_inbox': { status: 'waiting', prefix: '[待領任務] ' },
@@ -68,7 +69,7 @@ function parseFrontmatter(raw) {
  * @param {string} content
  * @param {string} fileName
  * @param {'01_inbox'|'02_in_progress'|'03_done'} folderName
- * @param {{ includeCodex?: boolean, mtimeIso?: string, hostName?: string, originalContent?: string }} [options]
+ * @param {{ includeCodex?: boolean, mtimeIso?: string, hostName?: string, hostAliases?: Record<string, string>, originalContent?: string }} [options]
  *   originalContent：結果檔沒有 frontmatter 時，用來取得收件人與主機的原任務卡
  */
 export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
@@ -88,7 +89,8 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
 
   const isGeminiRes = isGeminiResultFile(fileName);
   const toVal = String(fm.to || original.to || '').toLowerCase();
-  const host = fm.host || original.host || '';
+  const rawHost = fm.host || original.host || '';
+  const normalizedCardHost = normalizeHost(rawHost, options.hostAliases);
   const fromVal = String(fm.from || original.from || '').toLowerCase();
 
   // 停用的 Codex 舊單預設略過
@@ -98,12 +100,19 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
 
   let aiId = 'agy';
   let displayName = 'AGY';
+  let isCloudAgent = false;
   if (toVal === 'muse') {
     aiId = 'muse';
     displayName = 'Muse';
+    isCloudAgent = true;
   } else if (toVal === 'gemini-app' || toVal === 'gemini_app' || toVal === 'gemini app' || (isGeminiRes && !toVal)) {
     aiId = 'gemini';
     displayName = 'Gemini App';
+    isCloudAgent = true;
+  } else if (toVal === 'duet' || ((toVal === 'claude' || (folderName === '03_done' && fromVal === 'claude' && !toVal && !isGeminiRes)) && normalizedCardHost === 'CLOUD')) {
+    aiId = 'duet';
+    displayName = 'Claude Duet';
+    isCloudAgent = true;
   } else if (toVal === 'claude' || (folderName === '03_done' && fromVal === 'claude' && !toVal && !isGeminiRes)) {
     aiId = 'claude';
     displayName = 'Claude';
@@ -115,10 +124,12 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
     displayName = 'AGY';
   }
 
+  const sourceHost = isCloudAgent ? 'CLOUD' : (normalizedCardHost || 'ANY');
+
   const titleMatch = body.match(/^#\s+(.+)$/m) || origParsed.body.match(/^#\s+(.+)$/m);
   const rawTitle = titleMatch ? titleMatch[1].trim() : baseName(fileName);
 
-  const phiWhole = checkPhi(`${rawTitle}\n${host}\n${baseName(fileName)}`);
+  const phiWhole = checkPhi(`${rawTitle}\n${sourceHost}\n${baseName(fileName)}`);
   if (!phiWhole.safe) {
     return { phiBlocked: true, reason: phiWhole.reason, fileName };
   }
@@ -137,7 +148,7 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
     status: folderMeta.status,
     summary,
     updated_at: updatedAt,
-    source_host: host || options.hostName || '',
+    source_host: sourceHost,
     action_url: '',
     task_ref: `taskq:${baseName(fileName)}`
   };
@@ -212,6 +223,7 @@ export async function collectTaskQueue(taskQueueDir, hostName, options = {}) {
           includeCodex: Boolean(options.includeCodex),
           mtimeIso: stat.mtime.toISOString(),
           hostName,
+          hostAliases: options.hostAliases,
           originalContent
         });
         if (!parsed) continue;
