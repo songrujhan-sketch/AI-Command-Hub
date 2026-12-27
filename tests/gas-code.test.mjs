@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGas } from './helpers/gas-harness.mjs';
+import { taskItemId } from '../collector/parsers/task-queue.mjs';
 
 const item = (id, extra = {}) => ({
   id, ai_id: 'agy', status: 'waiting', summary: 'demo',
@@ -160,4 +161,89 @@ test('dashboard 回傳 latest_per_slot：不同電腦同 Agent 不互蓋，同�
   assert.equal(bySlot['PC-A::claude'].id, 'c_pc1_wait');
   assert.equal(bySlot['PC-B::claude'].id, 'c_pc2_done');
   assert.equal(bySlot['CLOUD::muse'].id, 'm_cloud_done');
+});
+
+test('syncTaskQueueFromDrive 未設 TASKQUEUE_FOLDER_ID 時安全回傳錯誤', () => {
+  const gas = createGas();
+  const res = gas.syncTaskQueueFromDrive();
+  assert.deepEqual(res, { ok: false, error: 'MISSING_TASKQUEUE_FOLDER_ID' });
+});
+
+test('syncTaskQueueFromDrive 24/7 掃描 Drive：與本機 SHA-256 id 一致、支援 Google Doc 不讀內容、套用別名與自動歸檔', () => {
+  const now = Date.now();
+  const gappBase = '20261221_0105_claude_verify_gapp';
+  const gas = createGas({
+    scriptProperties: {
+      TASKQUEUE_FOLDER_ID: 'folder-tq-1',
+      HOST_ALIASES: JSON.stringify({ 'PC-RAW-2': 'PC-2' })
+    },
+    driveFolders: {
+      'folder-tq-1': {
+        folders: {
+          '01_inbox': {
+            files: [
+              { name: 'muse_card.md', content: 'from: claude\nto: muse\ncreated: 2026-12-20 08:00 (Asia/Taipei)\n\n# 排程清單\n', mtimeMs: now },
+              { name: `${gappBase}.md`, content: '---\nfrom: claude\nto: gemini-app\ncreated_at: 2026-12-21 01:05\n---\n# 文獻查核\n', mtimeMs: now },
+              { name: 'pc2_card.md', content: '---\nfrom: claude\nto: antigravity\nhost: PC-RAW-2\n---\n# 本機檢查\n', mtimeMs: now },
+              { name: 'duet_card.md', content: '---\nfrom: claude\nto: claude\nhost: CLOUD\n---\n# 雲端彙整\n', mtimeMs: now },
+              { name: 'codex_old.md', content: '---\nfrom: claude\nto: codex\n---\n# 停用舊卡\n', mtimeMs: now },
+              { name: 'phi_card.md', content: '---\nfrom: claude\nto: antigravity\n---\n# 病歷號 1234567\n', mtimeMs: now }
+            ]
+          },
+          '02_in_progress': { files: [] },
+          '03_done': {
+            files: [
+              {
+                name: `GEMINI_RESULT_${gappBase}`,
+                mimeType: 'application/vnd.google-apps.document',
+                forbidRead: true,
+                mtimeMs: now
+              }
+            ]
+          }
+        }
+      }
+    }
+  });
+
+  // 預先放一筆已不存在的舊任務卡，以及一筆不應被動到的本機 Claude 對話
+  upsert(
+    gas,
+    item('tq_old_gone', { task_ref: 'taskq:old_gone', status: 'done' }),
+    item('claude_s1', { ai_id: 'claude', task_ref: 'claude_code:PC-1:s1', status: 'done' })
+  );
+
+  const res = gas.syncTaskQueueFromDrive();
+  assert.equal(res.ok, true);
+  assert.equal(res.scanned, 4);
+  assert.equal(res.archived, 1);
+  assert.equal(res.warnings.length, 1);
+
+  const byRef = Object.fromEntries(gas.rows().map((r) => [r.task_ref, r]));
+  assert.equal(byRef[`taskq:${gappBase}`].id, taskItemId(`${gappBase}.md`));
+  assert.equal(byRef[`taskq:${gappBase}`].ai_id, 'gemini');
+  assert.equal(byRef[`taskq:${gappBase}`].source_host, 'CLOUD');
+  assert.equal(byRef[`taskq:${gappBase}`].status, 'done');
+  assert.ok(byRef[`taskq:${gappBase}`].summary.includes('文獻查核'));
+
+  assert.equal(byRef['taskq:muse_card'].ai_id, 'muse');
+  assert.equal(byRef['taskq:muse_card'].source_host, 'CLOUD');
+  assert.equal(byRef['taskq:pc2_card'].source_host, 'PC-2');
+  assert.equal(byRef['taskq:duet_card'].ai_id, 'duet');
+  assert.equal(byRef['taskq:duet_card'].source_host, 'CLOUD');
+
+  assert.equal(byRef['taskq:old_gone'].archived, 'TRUE');
+  assert.equal(byRef['claude_code:PC-1:s1'].archived, 'FALSE');
+});
+
+test('setupCloudTaskQueueTrigger 重複呼叫只保留 1 個每 10 分鐘觸發器', () => {
+  const gas = createGas({
+    scriptProperties: { TASKQUEUE_FOLDER_ID: 'folder-tq-1' },
+    driveFolders: { 'folder-tq-1': { folders: { '01_inbox': {}, '02_in_progress': {}, '03_done': {} } } }
+  });
+  gas.setupCloudTaskQueueTrigger();
+  gas.setupCloudTaskQueueTrigger();
+  assert.equal(gas.triggers.length, 1);
+  assert.equal(gas.triggers[0].getHandlerFunction(), 'syncTaskQueueFromDrive');
+  assert.equal(gas.triggers[0].minutes, 10);
 });

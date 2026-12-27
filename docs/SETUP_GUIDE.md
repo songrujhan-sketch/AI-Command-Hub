@@ -77,7 +77,22 @@
 
 ---
 
-## 四、日後恢復 Codex 訂閱時的啟用步驟
+## 四、啟用 Google 雲端 24/7 自動掃描 `AI_TaskQueue`（電腦關機也能更新）
+
+若希望三台電腦都關機（例如週末）時，手機依然能每 10 分鐘自動更新任務匣（`Muse`、`Gemini App`、`Claude Duet` 與各機任務單）：
+
+1. 打開 `AI_Command_Hub_Log` → **擴充功能 → Apps Script**，確認已貼上最新版 [`gas/Code.gs`](../gas/Code.gs) 並儲存。
+2. 左側 **專案設定 → 指令碼屬性**，新增以下兩項屬性：
+   - `TASKQUEUE_FOLDER_ID`：Google Drive 中 `AI_TaskQueue` 資料夾的 ID（網址 `/folders/` 後方那串）
+   - `HOST_ALIASES`（選填）：主機簡稱對照 JSON（例 `{"WORKSTATION-2-RAW":"WORKSTATION-2"}`）
+3. 回到程式碼編輯頁，在上方函式下拉選單選 **`setupCloudTaskQueueTrigger`**，按 **「執行」**（第一次執行會請你授權 Google Drive 讀取權限，同意即可）。
+   - 執行完畢即自動建立每 10 分鐘雲端排程並立即跑完第一次掃描。
+   - 如需停用雲端排程，選 `removeCloudTaskQueueTrigger` 按執行即可。
+4. （選配）確認雲端排程正常運作後，可將各台電腦 `%USERPROFILE%\.ai-command-hub\config.json` 中的 `"scanTaskQueue"` 改為 `false`，讓電腦只專心同步本機 AGY 額度與 Claude Code 對話狀態。
+
+---
+
+## 五、日後恢復 Codex 訂閱時的啟用步驟
 1. 在手機 PWA 的 ⚙ 設定視窗，將 **Codex（預留模組）** 開關打開（或於 Google Sheet `config` 分頁將 `codex` 的 `enabled` 改為 `TRUE`）。
 2. 將各台電腦 `config.json` 的 `"codexEnabled"` 改為 `true`。
 3. 依 [`collector/parsers/codex-stub.mjs`](../collector/parsers/codex-stub.mjs) 註解補上本機 Codex log 解析即可。

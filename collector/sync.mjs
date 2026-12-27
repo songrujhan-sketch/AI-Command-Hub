@@ -42,6 +42,7 @@ async function loadConfig(configPath) {
     syncStatePath: path.join(os.homedir(), '.ai-command-hub', 'sync-state.json'),
     maxDoneAgeHours: 72,
     codexEnabled: false,
+    scanTaskQueue: true,
     hostAliases: {}
   };
 
@@ -94,13 +95,16 @@ export async function runSync(options = {}) {
   const hostAliases = cfg.hostAliases || {};
   const hostName = normalizeHost(cfg.hostName || os.hostname(), hostAliases) || os.hostname();
 
+  const scanTaskQueue = cfg.scanTaskQueue !== false;
   const [agyResult, taskResult, claudeResult, codexResult] = await Promise.all([
     collectAgyUsage(hostName, nowIso),
-    collectTaskQueue(cfg.taskQueueDir, hostName, {
-      includeCodex: Boolean(cfg.codexEnabled),
-      maxDoneAgeHours: cfg.maxDoneAgeHours,
-      hostAliases
-    }),
+    scanTaskQueue
+      ? collectTaskQueue(cfg.taskQueueDir, hostName, {
+          includeCodex: Boolean(cfg.codexEnabled),
+          maxDoneAgeHours: cfg.maxDoneAgeHours,
+          hostAliases
+        })
+      : Promise.resolve({ items: [], warnings: [], seenIds: new Set(), complete: false }),
     readClaudeLocalState(cfg.claudeStatePath, hostName, nowIso, cfg.maxDoneAgeHours, hostAliases),
     collectCodexStub({ enabled: Boolean(cfg.codexEnabled) })
   ]);
