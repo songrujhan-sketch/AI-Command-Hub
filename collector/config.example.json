@@ -5,6 +5,7 @@
   "taskQueueDir": "",
   "maxDoneAgeHours": 72,
   "codexEnabled": false,
+  "scanTaskQueue": true,
   "hostAliases": {
     "WORKSTATION-2-RAW": "WORKSTATION-2"
   }
