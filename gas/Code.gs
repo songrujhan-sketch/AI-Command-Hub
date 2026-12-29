@@ -119,6 +119,44 @@ function rowToArray_(headers, obj) {
   });
 }
 
+function deriveItemKind_(taskRef, statusVal) {
+  if (isTaskCard_(String(taskRef || ''))) {
+    if (statusVal === 'waiting') return 'task_inbox';
+    if (statusVal === 'in_progress') return 'task_running';
+    return 'task_done';
+  }
+  return 'chat';
+}
+
+function ensureStatusHeaders_(sheet, headers) {
+  if (!sheet || !headers || headers.length === 0) return headers;
+  if (headers.indexOf('from_actor') === -1) {
+    var col = headers.length + 1;
+    sheet.getRange(1, col).setValue('from_actor');
+    headers.push('from_actor');
+  }
+  return headers;
+}
+
+function normalizeActorLabel_(rawActor) {
+  var trimmed = String(rawActor || '').trim();
+  if (!trimmed) return '';
+  var map = {
+    claude: 'Claude',
+    duet: 'Claude Duet',
+    antigravity: 'AGY',
+    agy: 'AGY',
+    gemini: 'AGY',
+    'gemini-app': 'Gemini App',
+    gemini_app: 'Gemini App',
+    'gemini app': 'Gemini App',
+    muse: 'Muse',
+    codex: 'Codex',
+    user: '你'
+  };
+  return map[trimmed.toLowerCase()] || trimmed;
+}
+
 function sortStatusItems_(a, b) {
   var pa = VALID_STATUSES.hasOwnProperty(a.status) ? VALID_STATUSES[a.status] : 9;
   var pb = VALID_STATUSES.hasOwnProperty(b.status) ? VALID_STATUSES[b.status] : 9;
@@ -152,7 +190,15 @@ function buildDashboard_(ss) {
   }
 
   var activeItems = [];
-  var counts = { waiting: 0, in_progress: 0, done: 0 };
+  var counts = {
+    waiting: 0,
+    in_progress: 0,
+    done: 0,
+    task_inbox: 0,
+    task_running: 0,
+    task_done: 0,
+    chat_waiting: 0
+  };
   for (var j = 0; j < statusData.rows.length; j++) {
     var s = statusData.rows[j].data;
     var sAiId = String(s.ai_id || '').trim().toLowerCase();
@@ -164,16 +210,25 @@ function buildDashboard_(ss) {
     if (!VALID_STATUSES.hasOwnProperty(statusVal)) statusVal = 'done';
     counts[statusVal] += 1;
 
+    var taskRefVal = String(s.task_ref || '');
+    var itemKind = deriveItemKind_(taskRefVal, statusVal);
+    if (itemKind === 'task_inbox') counts.task_inbox += 1;
+    else if (itemKind === 'task_running') counts.task_running += 1;
+    else if (itemKind === 'task_done') counts.task_done += 1;
+    else if (statusVal === 'waiting') counts.chat_waiting += 1;
+
     activeItems.push({
       id: String(s.id || ''),
       ai_id: sAiId,
       display_name: String(s.display_name || (cfg ? cfg.display_name : sAiId)),
       status: statusVal,
+      item_kind: itemKind,
+      from_actor: String(s.from_actor || ''),
       summary: String(s.summary || ''),
       updated_at: String(s.updated_at || ''),
       source_host: String(s.source_host || ''),
       action_url: String(s.action_url || ''),
-      task_ref: String(s.task_ref || ''),
+      task_ref: taskRefVal,
       archived: false
     });
   }
@@ -288,7 +343,7 @@ function isTaskCard_(taskRef) {
 function handleUpsertStatus_(ss, items) {
   var statusInfo = readSheetRows_(ss, SHEET_NAMES.STATUS);
   var sheet = statusInfo.sheet;
-  var headers = statusInfo.headers;
+  var headers = ensureStatusHeaders_(sheet, statusInfo.headers);
   if (!sheet || headers.length === 0) {
     return { ok: false, error: 'MISSING_STATUS_SHEET' };
   }
@@ -314,7 +369,7 @@ function handleUpsertStatus_(ss, items) {
     var summary = String(item.summary || '').trim();
     var taskRef = String(item.task_ref || '').trim();
     var actionUrl = String(item.action_url || '').trim();
-    if (anySuspectedPhi_([summary, taskRef, actionUrl, item.source_host, item.display_name])) {
+    if (anySuspectedPhi_([summary, taskRef, actionUrl, item.source_host, item.display_name, item.from_actor])) {
       rejected.push({ index: j, error: 'PHI_REJECTED' });
       continue;
     }
@@ -365,7 +420,8 @@ function handleUpsertStatus_(ss, items) {
       source_host: String(item.source_host || (existing ? existing.data.source_host : '')),
       action_url: actionUrl || (existing ? existing.data.action_url : ''),
       task_ref: taskRef || (existing ? existing.data.task_ref : ''),
-      archived: archived
+      archived: archived,
+      from_actor: String(item.from_actor !== undefined ? item.from_actor : (existing ? (existing.data.from_actor || '') : ''))
     };
 
     var rowArr = rowToArray_(headers, record);
@@ -577,9 +633,9 @@ function doPost(e) {
 var GOOGLE_DOC_MIME_ = 'application/vnd.google-apps.document';
 var CLOUD_MAX_MD_BYTES_ = 512 * 1024;
 var CLOUD_TASK_FOLDERS_ = {
-  '01_inbox': { status: 'waiting', prefix: '[待領任務] ' },
-  '02_in_progress': { status: 'in_progress', prefix: '[執行中] ' },
-  '03_done': { status: 'done', prefix: '[已完成] ' }
+  '01_inbox': { status: 'waiting', kind: 'task_inbox', prefix: '[待領任務] ' },
+  '02_in_progress': { status: 'in_progress', kind: 'task_running', prefix: '[執行中] ' },
+  '03_done': { status: 'done', kind: 'task_done', prefix: '[已完成] ' }
 };
 
 function taskBaseName_(fileName) {
@@ -717,7 +773,9 @@ function parseCloudTaskItem_(content, fileName, folderName, mimeType, options) {
   var toVal = String(fm.to || original.to || '').toLowerCase();
   var rawHost = fm.host || original.host || '';
   var normalizedCardHost = normalizeCloudHost_(rawHost, options.hostAliases);
-  var fromVal = String(fm.from || original.from || '').toLowerCase();
+  var rawFrom = fm.from || original.from || '';
+  var fromVal = String(rawFrom).toLowerCase();
+  var fromActor = normalizeActorLabel_(rawFrom);
 
   if (toVal === 'codex' && !options.includeCodex) return null;
 
@@ -752,7 +810,7 @@ function parseCloudTaskItem_(content, fileName, folderName, mimeType, options) {
   var base = taskBaseName_(fileName);
   var rawTitle = titleMatch ? titleMatch[1].trim() : base;
 
-  if (anySuspectedPhi_([rawTitle, sourceHost, base])) {
+  if (anySuspectedPhi_([rawTitle, sourceHost, fromActor, base])) {
     return { phiBlocked: true, fileName: fileName };
   }
 
@@ -771,6 +829,8 @@ function parseCloudTaskItem_(content, fileName, folderName, mimeType, options) {
     ai_id: aiId,
     display_name: displayName,
     status: folderMeta.status,
+    item_kind: folderMeta.kind,
+    from_actor: fromActor,
     summary: summary,
     updated_at: updatedAt,
     source_host: sourceHost,

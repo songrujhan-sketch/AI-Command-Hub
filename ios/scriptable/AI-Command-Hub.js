@@ -114,45 +114,67 @@ async function fetchDashboard(cfg, fm) {
       ok: true,
       isDemo: true,
       generated_at: new Date().toISOString(),
-      counts: { waiting: 1, in_progress: 1, done: 2 },
-      latest_per_ai: [
+      counts: {
+        waiting: 2,
+        in_progress: 0,
+        done: 2,
+        task_inbox: 1,
+        task_running: 0,
+        task_done: 2,
+        chat_waiting: 1
+      },
+      latest_per_slot: [
+        {
+          ai_id: 'agy',
+          display_name: 'AGY',
+          status: 'waiting',
+          item_kind: 'task_inbox',
+          from_actor: 'AGY',
+          source_host: 'PC-2',
+          task_ref: 'taskq:demo_1',
+          summary: '[待領任務] 在工作站前置安裝 AI-Command-Hub',
+          updated_at: new Date().toISOString()
+        },
         {
           ai_id: 'claude',
           display_name: 'Claude',
           status: 'waiting',
-          summary: '請在 Scriptable 按 ▶ 填入連線設定',
-          updated_at: new Date().toISOString()
+          item_kind: 'chat',
+          from_actor: '',
+          source_host: 'PC-1',
+          task_ref: 'claude_code:PC-1:demo',
+          summary: '請確認是否套用最新設定檔',
+          updated_at: new Date(Date.now() - 10 * 60000).toISOString()
         },
         {
-          ai_id: 'duet',
-          display_name: 'Duet',
-          status: 'in_progress',
-          summary: '每日整理排程追蹤與待辦摘要進行中',
-          updated_at: new Date().toISOString()
+          ai_id: 'muse',
+          display_name: 'Muse',
+          status: 'done',
+          item_kind: 'task_done',
+          from_actor: 'Claude',
+          source_host: 'CLOUD',
+          task_ref: 'taskq:demo_2',
+          summary: '[已完成] 每日排程巡檢清單回報',
+          updated_at: new Date(Date.now() - 60 * 60000).toISOString()
+        },
+        {
+          ai_id: 'gemini',
+          display_name: 'Gemini App',
+          status: 'done',
+          item_kind: 'task_done',
+          from_actor: 'Claude',
+          source_host: 'CLOUD',
+          task_ref: 'taskq:demo_3',
+          summary: '[已完成] 文獻核對與摘要整理',
+          updated_at: new Date(Date.now() - 120 * 60000).toISOString()
         }
       ],
       quotas: [
         {
-          key: 'claude_5h',
-          provider: 'claude',
-          bucket: '5h',
-          remaining_pct: 18,
-          reset_at: new Date(Date.now() + 2 * 3600000).toISOString(),
-          stale: false
-        },
-        {
-          key: 'claude_7d',
-          provider: 'claude',
-          bucket: 'weekly',
-          remaining_pct: 64,
-          reset_at: new Date(Date.now() + 5 * 86400000).toISOString(),
-          stale: false
-        },
-        {
           key: 'agy_gemini_5h',
           provider: 'agy',
           bucket: '5h',
-          remaining_pct: 84,
+          remaining_pct: 16,
           reset_at: new Date(Date.now() + 3 * 3600000).toISOString(),
           stale: false
         },
@@ -252,13 +274,13 @@ function resolveUsedPct(quota) {
 }
 
 function barColorForUsage(usedPct, defaultColorHex, stale) {
-  if (stale || usedPct === null) return '#64748B';
-  if (usedPct >= 80) return '#EF4444';
-  if (usedPct >= 55) return '#F59E0B';
+  if (stale || usedPct === null) return '#6B6A65';
+  if (usedPct >= 80) return '#E5484D';
+  if (usedPct >= 55) return '#D97757';
   return defaultColorHex;
 }
 
-function drawProgressBarImage(usedPct, barColorHex, width = 300, height = 7) {
+function drawProgressBarImage(usedPct, barColorHex, width = 300, height = 5) {
   const ctx = new DrawContext();
   ctx.size = new Size(width, height);
   ctx.opaque = false;
@@ -267,7 +289,7 @@ function drawProgressBarImage(usedPct, barColorHex, width = 300, height = 7) {
   const radius = height / 2;
   const trackPath = new Path();
   trackPath.addRoundedRect(new Rect(0, 0, width, height), radius, radius);
-  ctx.setFillColor(new Color('#FFFFFF', 0.16));
+  ctx.setFillColor(new Color('#3A3A37'));
   ctx.addPath(trackPath);
   ctx.fillPath();
 
@@ -286,34 +308,29 @@ function drawProgressBarImage(usedPct, barColorHex, width = 300, height = 7) {
 function addQuotaSection(parent, opts) {
   const box = parent.addStack();
   box.layoutVertically();
-  box.backgroundColor = new Color(opts.bgHex);
-  box.borderColor = new Color(opts.borderHex, 0.55);
-  box.borderWidth = 1;
-  box.cornerRadius = 14;
-  box.setPadding(9, 12, 9, 12);
 
-  // 標題列
+  // 標題列（比照官方 Claude 用量小工具：左側圖示＋名稱，右側更新時間）
   const topRow = box.addStack();
   topRow.layoutHorizontally();
   topRow.centerAlignContent();
 
   const iconTxt = topRow.addText(opts.glyph);
-  iconTxt.font = Font.boldSystemFont(13);
+  iconTxt.font = Font.semiboldSystemFont(14);
   iconTxt.textColor = new Color(opts.accentHex);
 
   topRow.addSpacer(5);
 
   const titleTxt = topRow.addText(opts.title);
-  titleTxt.font = Font.boldSystemFont(13);
-  titleTxt.textColor = Color.white();
+  titleTxt.font = Font.boldSystemFont(15);
+  titleTxt.textColor = new Color('#F5F4F0');
 
   topRow.addSpacer();
 
   const rightTxt = topRow.addText(opts.statusText || '');
-  rightTxt.font = Font.mediumSystemFont(10);
-  rightTxt.textColor = new Color('#CBD5E1', 0.85);
+  rightTxt.font = Font.regularSystemFont(10.5);
+  rightTxt.textColor = new Color('#9B9A94');
 
-  box.addSpacer(6);
+  box.addSpacer(7);
 
   for (let i = 0; i < opts.rows.length; i += 1) {
     const r = opts.rows[i];
@@ -328,24 +345,28 @@ function addQuotaSection(parent, opts) {
     labelRow.centerAlignContent();
 
     const nameEl = labelRow.addText(r.label);
-    nameEl.font = Font.mediumSystemFont(11);
-    nameEl.textColor = new Color('#F1F5F9');
+    nameEl.font = Font.mediumSystemFont(11.5);
+    nameEl.textColor = new Color('#E8E6DF');
 
     labelRow.addSpacer();
 
+    const resetEl = labelRow.addText(`${resetText} · `);
+    resetEl.font = Font.regularSystemFont(10.5);
+    resetEl.textColor = new Color('#9B9A94');
+
     const pctText = usedPct !== null ? `${usedPct}%` : '--';
-    const metaEl = labelRow.addText(`${resetText} · ${pctText}`);
-    metaEl.font = Font.semiboldSystemFont(11);
-    metaEl.textColor = usedPct !== null && usedPct >= 80
+    const pctEl = labelRow.addText(pctText);
+    pctEl.font = Font.boldSystemFont(11);
+    pctEl.textColor = usedPct !== null && usedPct >= 80
       ? new Color('#FCA5A5')
-      : new Color('#E2E8F0');
+      : new Color('#FFFFFF');
 
     box.addSpacer(3);
 
     const barColor = barColorForUsage(usedPct, opts.defaultBarHex, stale);
-    const barImg = drawProgressBarImage(usedPct, barColor, 300, 6);
+    const barImg = drawProgressBarImage(usedPct, barColor, 300, 5);
     const imgEl = box.addImage(barImg);
-    imgEl.imageSize = new Size(300, 6);
+    imgEl.imageSize = new Size(300, 5);
 
     if (i < opts.rows.length - 1) {
       box.addSpacer(6);
@@ -353,43 +374,91 @@ function addQuotaSection(parent, opts) {
   }
 }
 
-function statusMeta(status) {
-  if (status === 'waiting') {
-    return { label: '等你回覆', symbol: 'bell.fill', fallbackText: '!', bg: new Color('#F29E74'), fg: new Color('#161B26') };
-  }
-  if (status === 'in_progress') {
-    return { label: '進行中', symbol: 'arrow.triangle.2.circlepath', fallbackText: '↻', bg: new Color('#6FB1FC'), fg: new Color('#101724') };
-  }
-  return { label: '已完成', symbol: 'checkmark', fallbackText: '✓', bg: new Color('#586577', 0.85), fg: new Color('#F1F5F9') };
+function addHairline(parent, alpha = 0.1) {
+  const line = parent.addStack();
+  line.backgroundColor = new Color('#FFFFFF', alpha);
+  line.size = new Size(0, 1);
+  line.addSpacer();
 }
 
-function addBadgeCircle(parent, meta, size = 22) {
-  const circle = parent.addStack();
-  circle.size = new Size(size, size);
-  circle.cornerRadius = size / 2;
-  circle.backgroundColor = meta.bg;
-  circle.centerAlignContent();
-  circle.addSpacer();
-  const sym = typeof SFSymbol !== 'undefined' ? SFSymbol.named(meta.symbol) : null;
-  if (sym && sym.image) {
-    sym.applyFont(Font.semiboldSystemFont(Math.round(size * 0.48)));
-    const img = circle.addImage(sym.image);
-    img.imageSize = new Size(Math.round(size * 0.52), Math.round(size * 0.52));
-    img.tintColor = meta.fg;
-  } else {
-    const txt = circle.addText(meta.fallbackText || '•');
-    txt.font = Font.boldSystemFont(Math.round(size * 0.5));
-    txt.textColor = meta.fg;
+function deriveItemKind(item) {
+  if (item.item_kind) return item.item_kind;
+  const isTask = String(item.task_ref || '').startsWith('taskq:');
+  if (isTask) {
+    if (item.status === 'waiting') return 'task_inbox';
+    if (item.status === 'in_progress') return 'task_running';
+    return 'task_done';
   }
-  circle.addSpacer();
+  return 'chat';
+}
+
+function stripTaskPrefix(summary) {
+  return String(summary || '')
+    .replace(/^\[(待領任務|執行中|已完成)\]\s*/, '')
+    .trim();
+}
+
+function formatFlowDisplay(item) {
+  const kind = deriveItemKind(item);
+  const host = formatHostLabel(item.source_host);
+  const agent = item.display_name || item.ai_id || '';
+  const target = `${host} · ${agent}`;
+  const from = String(item.from_actor || '').trim();
+
+  if (kind === 'task_inbox') {
+    return {
+      tag: '待領',
+      dot: '●',
+      tagColor: new Color('#D97757'),
+      title: from ? `${from} → ${target}` : target
+    };
+  }
+  if (kind === 'task_running') {
+    return {
+      tag: '執行',
+      dot: '●',
+      tagColor: new Color('#3B82F6'),
+      title: from ? `${target}（← ${from}）` : target
+    };
+  }
+  if (kind === 'task_done') {
+    return {
+      tag: '已交回',
+      dot: '✓',
+      tagColor: new Color('#9B9A94'),
+      title: from ? `${target} → ${from}` : target
+    };
+  }
+  if (item.status === 'waiting') {
+    return {
+      tag: '等你回',
+      dot: '●',
+      tagColor: new Color('#E5A93B'),
+      title: target
+    };
+  }
+  if (item.status === 'in_progress') {
+    return {
+      tag: '處理中',
+      dot: '●',
+      tagColor: new Color('#3B82F6'),
+      title: target
+    };
+  }
+  return {
+    tag: '本輪結束',
+    dot: '✓',
+    tagColor: new Color('#9B9A94'),
+    title: target
+  };
 }
 
 function formatHostLabel(sourceHost) {
   const s = String(sourceHost || '').trim();
-  if (!s) return '共用';
+  if (!s) return '不限';
   const lower = s.toLowerCase();
   if (lower === 'cloud' || lower === 'geminiapp' || lower === 'web' || lower === 'schedule') return '雲端';
-  if (lower === 'any' || lower === 'shared') return '共用';
+  if (lower === 'any' || lower === 'shared') return '不限';
   return s;
 }
 
@@ -452,13 +521,8 @@ function getLatestQuotaTime(quotas) {
 
 function buildWidget(data, cfg) {
   const widget = new ListWidget();
-  const grad = new LinearGradient();
-  grad.locations = [0, 1];
-  grad.colors = [new Color('#121826'), new Color('#1A1D2E')];
-  grad.startPoint = new Point(0, 0);
-  grad.endPoint = new Point(1, 1);
-  widget.backgroundGradient = grad;
-  widget.setPadding(12, 12, 10, 12);
+  widget.backgroundColor = new Color('#222220');
+  widget.setPadding(12, 14, 10, 14);
   widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
   if (cfg.pwaUrl) {
     widget.url = cfg.pwaUrl;
@@ -467,7 +531,7 @@ function buildWidget(data, cfg) {
   if (!data || data.ok === false) {
     const errTitle = widget.addText('AI Command Hub 暫時無法連線');
     errTitle.font = Font.semiboldSystemFont(14);
-    errTitle.textColor = Color.white();
+    errTitle.textColor = new Color('#F5F4F0');
     if (data && data.error) {
       widget.addSpacer(6);
       const errDetail = widget.addText(`原因：${data.error}`);
@@ -484,35 +548,7 @@ function buildWidget(data, cfg) {
   const counts = data.counts || { waiting: 0, in_progress: 0, done: 0 };
   const items = buildDisplayItems(data);
 
-  // 頂部精簡狀態列
-  if (!quotaOnly) {
-    const header = widget.addStack();
-    header.layoutHorizontally();
-    header.centerAlignContent();
-
-    const waitTxt = header.addText(`等你回覆 ${counts.waiting || 0}`);
-    waitTxt.font = Font.boldSystemFont(14);
-    waitTxt.textColor = counts.waiting > 0 ? new Color('#F29E74') : Color.white();
-
-    header.addSpacer(8);
-
-    const subStats = header.addText(`進行中 ${counts.in_progress || 0} · 完成 ${counts.done || 0}`);
-    subStats.font = Font.mediumSystemFont(11);
-    subStats.textColor = new Color('#94A3B8');
-
-    header.addSpacer();
-
-    const syncTag = header.addText(
-      `${data.isDemo ? '範例' : data.isCached ? '快取' : '更新'} ${formatShortTime(data.generated_at)}`
-    );
-    syncTag.font = Font.regularSystemFont(10);
-    syncTag.textColor = new Color('#94A3B8');
-
-    widget.addSpacer(7);
-  }
-
-  // 1. 方案一預設隱藏空白 Claude 額度卡（搭配官方 Claude 小工具）；
-  //    僅當 Parameter 含 with-claude 且已有真實同步數值時才顯示暖炭棕卡
+  // 1. 選用：若 Parameter 含 with-claude 且已有真實同步數值，先顯示 Claude（炭黑無厚框）
   const c5 = findQuota(data.quotas, 'claude_5h');
   const c7 = findQuota(data.quotas, 'claude_7d');
   const cDuet = findQuota(data.quotas, 'claude_duet_7d');
@@ -531,31 +567,32 @@ function buildWidget(data, cfg) {
     addQuotaSection(widget, {
       glyph: '✳',
       title: 'Claude',
-      bgHex: '#2C221E',
-      borderHex: '#D97757',
-      accentHex: '#F29E74',
+      accentHex: '#D97757',
       defaultBarHex: '#3B82F6',
       statusText: claudeStatus,
       rows: claudeRows
     });
 
-    widget.addSpacer(7);
+    widget.addSpacer(8);
+    addHairline(widget, 0.1);
+    widget.addSpacer(8);
   }
 
-  // 2. AGY 區塊（深海青藍底版，只顯示 Gemini 5h/7d 與 Claude/GPT 7d）
+  // 2. AGY 額度區塊（比照官方 Claude 小工具暖炭黑極簡風）
   const aG5 = findQuota(data.quotas, 'agy_gemini_5h');
   const aGw = findQuota(data.quotas, 'agy_gemini_weekly');
   const a3w = findQuota(data.quotas, 'agy_3p_weekly');
   const agyTime = getLatestQuotaTime([aG5, aGw, a3w]);
-  const agyStatus = agyTime ? `更新於 ${formatShortTime(agyTime)}` : '等待同步';
+  const syncPrefix = data.isDemo ? '範例' : data.isCached ? '快取' : '更新於';
+  const agyStatus = agyTime
+    ? `${syncPrefix} ${formatShortTime(agyTime)} ↻`
+    : `${syncPrefix} ${formatShortTime(data.generated_at)} ↻`;
 
   addQuotaSection(widget, {
     glyph: '◈',
     title: 'AGY',
-    bgHex: '#142538',
-    borderHex: '#38BDF8',
-    accentHex: '#38BDF8',
-    defaultBarHex: '#38BDF8',
+    accentHex: '#9B9A94',
+    defaultBarHex: '#3B82F6',
     statusText: agyStatus,
     rows: [
       { label: 'Gemini · 5 小時', quota: aG5 },
@@ -564,53 +601,81 @@ function buildWidget(data, cfg) {
     ]
   });
 
-  // 3. 下方各 AI 最新紀錄（方案一空間充足，顯示最多 4 筆，橘色等你回覆置頂）
+  // 3. 下方任務流向區（1px 細線分隔，清楚區分「待領／執行／已交回」與「等你回」）
   if (!quotaOnly) {
-    widget.addSpacer(8);
-    const secTitle = widget.addText('各 AI 最新紀錄');
-    secTitle.font = Font.semiboldSystemFont(11);
-    secTitle.textColor = new Color('#CBD5E1');
-    widget.addSpacer(5);
+    widget.addSpacer(9);
+    addHairline(widget, 0.1);
+    widget.addSpacer(7);
 
-    const maxCards = showClaudeQuota ? 2 : 4;
-    const visibleItems = items.slice(0, maxCards);
+    const taskInboxCnt = counts.task_inbox !== undefined ? counts.task_inbox : (counts.waiting || 0);
+    const chatWaitCnt = counts.chat_waiting || 0;
+    const doneCnt = counts.task_done !== undefined ? counts.task_done : (counts.done || 0);
+    const runningCnt = counts.task_running !== undefined ? counts.task_running : (counts.in_progress || 0);
+
+    const secHeader = widget.addStack();
+    secHeader.layoutHorizontally();
+    secHeader.centerAlignContent();
+
+    const secTitle = secHeader.addText('任務流向');
+    secTitle.font = Font.mediumSystemFont(11);
+    secTitle.textColor = new Color('#9B9A94');
+
+    secHeader.addSpacer();
+
+    const statsText = chatWaitCnt > 0
+      ? `待領 ${taskInboxCnt} · 等你回 ${chatWaitCnt} · 已交回 ${doneCnt}`
+      : `待領 ${taskInboxCnt} · 執行 ${runningCnt} · 已交回 ${doneCnt}`;
+    const secStats = secHeader.addText(statsText);
+    secStats.font = Font.regularSystemFont(10);
+    secStats.textColor = new Color('#9B9A94');
+
+    widget.addSpacer(6);
+
+    const maxRows = showClaudeQuota ? 2 : 4;
+    const visibleItems = items.slice(0, maxRows);
     for (let i = 0; i < visibleItems.length; i += 1) {
       const item = visibleItems[i];
-      const meta = statusMeta(item.status);
+      const flow = formatFlowDisplay(item);
 
-      const card = widget.addStack();
-      card.layoutHorizontally();
-      card.centerAlignContent();
-      card.backgroundColor = new Color('#FFFFFF', 0.07);
-      card.borderColor = new Color('#FFFFFF', 0.12);
-      card.borderWidth = 1;
-      card.cornerRadius = 11;
-      card.setPadding(6, 9, 6, 9);
+      const row = widget.addStack();
+      row.layoutVertically();
 
-      addBadgeCircle(card, meta, 24);
-      card.addSpacer(8);
-
-      const body = card.addStack();
-      body.layoutVertically();
-
-      const rowTop = body.addStack();
+      const rowTop = row.addStack();
       rowTop.layoutHorizontally();
       rowTop.centerAlignContent();
-      const hostLabel = formatHostLabel(item.source_host);
-      const nameTxt = rowTop.addText(`${hostLabel} · ${item.display_name || item.ai_id} ${meta.label}`);
-      nameTxt.font = Font.semiboldSystemFont(11);
-      nameTxt.textColor = Color.white();
-      rowTop.addSpacer();
-      const dateTxt = rowTop.addText(formatShortDate(item.updated_at));
-      dateTxt.font = Font.regularSystemFont(10);
-      dateTxt.textColor = new Color('#94A3B8');
 
-      const sumTxt = body.addText(item.summary || '（無摘要）');
+      const dotEl = rowTop.addText(flow.dot);
+      dotEl.font = Font.boldSystemFont(10);
+      dotEl.textColor = flow.tagColor;
+
+      rowTop.addSpacer(4);
+
+      const tagEl = rowTop.addText(flow.tag);
+      tagEl.font = Font.boldSystemFont(11);
+      tagEl.textColor = flow.tagColor;
+
+      rowTop.addSpacer(6);
+
+      const titleEl = rowTop.addText(flow.title);
+      titleEl.font = Font.semiboldSystemFont(11);
+      titleEl.textColor = new Color('#F5F4F0');
+      titleEl.lineLimit = 1;
+
+      rowTop.addSpacer();
+
+      const dateEl = rowTop.addText(formatShortDate(item.updated_at));
+      dateEl.font = Font.regularSystemFont(10);
+      dateEl.textColor = new Color('#9B9A94');
+
+      const cleanSummary = stripTaskPrefix(item.summary) || '（無摘要）';
+      const sumTxt = row.addText(cleanSummary);
       sumTxt.font = Font.regularSystemFont(10);
-      sumTxt.textColor = new Color('#E2E8F0', 0.9);
+      sumTxt.textColor = new Color('#B8B6AF');
       sumTxt.lineLimit = showClaudeQuota ? 1 : 2;
 
       if (i < visibleItems.length - 1) {
+        widget.addSpacer(5);
+        addHairline(widget, 0.07);
         widget.addSpacer(5);
       }
     }

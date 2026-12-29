@@ -109,6 +109,8 @@ async function readSessions(sessionsDir, hostName, nowMs, maxAgeHours, hostAlias
       ai_id: 'claude',
       display_name: 'Claude',
       status: data.status,
+      item_kind: 'chat',
+      from_actor: '',
       summary,
       updated_at: data.updated_at,
       source_host: host,

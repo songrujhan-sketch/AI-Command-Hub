@@ -173,3 +173,16 @@ test('環境歸屬：雲端強制 CLOUD、to:claude+CLOUD 轉 duet、未填 host
   });
   assert.equal(aliasedItem.source_host, 'PC-2');
 });
+
+test('解析發起人 from_actor 與 item_kind，並檢查 from_actor PHI', () => {
+  const inbox = parseTaskMarkdown('---\nfrom: antigravity\nto: antigravity\nhost: PC-2\n---\n# 安裝設定\n', 't1.md', '01_inbox');
+  assert.equal(inbox.from_actor, 'AGY');
+  assert.equal(inbox.item_kind, 'task_inbox');
+
+  const done = parseTaskMarkdown('---\nfrom: user\nto: muse\n---\n# 完成清單\n', 't2_result.md', '03_done');
+  assert.equal(done.from_actor, '你');
+  assert.equal(done.item_kind, 'task_done');
+
+  const phiFrom = parseTaskMarkdown('---\nfrom: MRN12345678\nto: claude\n---\n# ok\n', 't3.md', '01_inbox');
+  assert.equal(phiFrom.phiBlocked, true);
+});
