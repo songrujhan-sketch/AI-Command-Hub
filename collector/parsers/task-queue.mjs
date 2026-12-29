@@ -5,10 +5,30 @@ import { checkPhi, sanitizeSummary } from '../phi-guard.mjs';
 import { normalizeHost } from '../host-utils.mjs';
 
 const FOLDER_STATUS_MAP = {
-  '01_inbox': { status: 'waiting', prefix: '[待領任務] ' },
-  '02_in_progress': { status: 'in_progress', prefix: '[執行中] ' },
-  '03_done': { status: 'done', prefix: '[已完成] ' }
+  '01_inbox': { status: 'waiting', kind: 'task_inbox', prefix: '[待領任務] ' },
+  '02_in_progress': { status: 'in_progress', kind: 'task_running', prefix: '[執行中] ' },
+  '03_done': { status: 'done', kind: 'task_done', prefix: '[已完成] ' }
 };
+
+const ACTOR_LABELS = {
+  claude: 'Claude',
+  duet: 'Claude Duet',
+  antigravity: 'AGY',
+  agy: 'AGY',
+  gemini: 'AGY',
+  'gemini-app': 'Gemini App',
+  gemini_app: 'Gemini App',
+  'gemini app': 'Gemini App',
+  muse: 'Muse',
+  codex: 'Codex',
+  user: '你'
+};
+
+export function normalizeActorLabel(rawActor) {
+  const trimmed = String(rawActor || '').trim();
+  if (!trimmed) return '';
+  return ACTOR_LABELS[trimmed.toLowerCase()] || trimmed;
+}
 
 const GEMINI_RESULT_RE = /^GEMINI_RESULT_/i;
 const isGdocFile = (fileName) => fileName.toLowerCase().endsWith('.gdoc');
@@ -91,7 +111,9 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
   const toVal = String(fm.to || original.to || '').toLowerCase();
   const rawHost = fm.host || original.host || '';
   const normalizedCardHost = normalizeHost(rawHost, options.hostAliases);
-  const fromVal = String(fm.from || original.from || '').toLowerCase();
+  const rawFrom = fm.from || original.from || '';
+  const fromVal = String(rawFrom).toLowerCase();
+  const fromActor = normalizeActorLabel(rawFrom);
 
   // 停用的 Codex 舊單預設略過
   if (toVal === 'codex' && !options.includeCodex) {
@@ -129,7 +151,7 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
   const titleMatch = body.match(/^#\s+(.+)$/m) || origParsed.body.match(/^#\s+(.+)$/m);
   const rawTitle = titleMatch ? titleMatch[1].trim() : baseName(fileName);
 
-  const phiWhole = checkPhi(`${rawTitle}\n${sourceHost}\n${baseName(fileName)}`);
+  const phiWhole = checkPhi(`${rawTitle}\n${sourceHost}\n${fromActor}\n${baseName(fileName)}`);
   if (!phiWhole.safe) {
     return { phiBlocked: true, reason: phiWhole.reason, fileName };
   }
@@ -146,6 +168,8 @@ export function parseTaskMarkdown(content, fileName, folderName, options = {}) {
     ai_id: aiId,
     display_name: displayName,
     status: folderMeta.status,
+    item_kind: folderMeta.kind,
+    from_actor: fromActor,
     summary,
     updated_at: updatedAt,
     source_host: sourceHost,

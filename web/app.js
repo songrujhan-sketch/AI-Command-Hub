@@ -4,16 +4,27 @@ const STORAGE_CACHE_KEY = 'ai_command_hub_cache_v1';
 const DEMO_DATA = {
   ok: true,
   generated_at: new Date().toISOString(),
-  counts: { waiting: 2, in_progress: 1, done: 3 },
+  counts: {
+    waiting: 2,
+    in_progress: 1,
+    done: 3,
+    task_inbox: 1,
+    task_running: 1,
+    task_done: 3,
+    chat_waiting: 1
+  },
   items: [
     {
       id: 'demo_1',
       ai_id: 'claude',
       display_name: 'Claude',
       status: 'waiting',
+      item_kind: 'chat',
+      from_actor: '',
       summary: '已完成規格審查，等待確認是否套用設定',
       updated_at: new Date(Date.now() - 12 * 60000).toISOString(),
       source_host: 'PC-1',
+      task_ref: 'claude_code:PC-1:demo',
       action_url: 'claude://'
     },
     {
@@ -21,9 +32,12 @@ const DEMO_DATA = {
       ai_id: 'agy',
       display_name: 'AGY',
       status: 'waiting',
+      item_kind: 'task_inbox',
+      from_actor: 'AGY',
       summary: '[待領任務] 本機工作站設定差異檢查',
       updated_at: new Date(Date.now() - 20 * 60000).toISOString(),
       source_host: 'PC-2',
+      task_ref: 'taskq:demo_2',
       action_url: ''
     },
     {
@@ -31,9 +45,12 @@ const DEMO_DATA = {
       ai_id: 'duet',
       display_name: 'Claude Duet',
       status: 'in_progress',
-      summary: '整理今日郵件待辦與追蹤表更新摘要',
+      item_kind: 'task_running',
+      from_actor: 'Claude',
+      summary: '[執行中] 整理今日郵件待辦與追蹤表更新摘要',
       updated_at: new Date(Date.now() - 28 * 60000).toISOString(),
       source_host: 'CLOUD',
+      task_ref: 'taskq:demo_3',
       action_url: 'claude://'
     },
     {
@@ -41,9 +58,12 @@ const DEMO_DATA = {
       ai_id: 'agy',
       display_name: 'AGY',
       status: 'done',
+      item_kind: 'task_done',
+      from_actor: 'Claude',
       summary: '[已完成] AI Command Hub 建置與自動化測試通過',
       updated_at: new Date(Date.now() - 45 * 60000).toISOString(),
       source_host: 'PC-1',
+      task_ref: 'taskq:demo_4',
       action_url: ''
     },
     {
@@ -51,9 +71,12 @@ const DEMO_DATA = {
       ai_id: 'gemini',
       display_name: 'Gemini App',
       status: 'done',
+      item_kind: 'task_done',
+      from_actor: 'Claude',
       summary: '[已完成] 定期文獻對照查核完成',
       updated_at: new Date(Date.now() - 90 * 60000).toISOString(),
       source_host: 'CLOUD',
+      task_ref: 'taskq:demo_5',
       action_url: 'googlegemini://'
     },
     {
@@ -61,9 +84,12 @@ const DEMO_DATA = {
       ai_id: 'muse',
       display_name: 'Muse',
       status: 'done',
+      item_kind: 'task_done',
+      from_actor: 'Claude',
       summary: '[已完成] 排程巡檢清單回報',
       updated_at: new Date(Date.now() - 120 * 60000).toISOString(),
       source_host: 'CLOUD',
+      task_ref: 'taskq:demo_6',
       action_url: ''
     }
   ],
@@ -203,8 +229,8 @@ function resolveUsedPct(quota) {
 
 function usedBarColorVar(usedPct, defaultColor, stale) {
   if (stale || usedPct === null) return 'var(--dim)';
-  if (usedPct >= 80) return '#ef4444';
-  if (usedPct >= 55) return '#f59e0b';
+  if (usedPct >= 80) return 'var(--accent-red)';
+  if (usedPct >= 55) return 'var(--accent-orange)';
   return defaultColor;
 }
 
@@ -219,10 +245,76 @@ function formatShortDateTime(isoStr) {
   return `${m}/${day} ${hh}:${mm}`;
 }
 
-function statusDisplay(status) {
-  if (status === 'waiting') return { label: '等你回覆', symbol: '!' };
-  if (status === 'in_progress') return { label: '進行中', symbol: '↻' };
-  return { label: '已完成', symbol: '✓' };
+function deriveItemKind(item) {
+  if (item.item_kind) return item.item_kind;
+  const isTask = String(item.task_ref || '').startsWith('taskq:');
+  if (isTask) {
+    if (item.status === 'waiting') return 'task_inbox';
+    if (item.status === 'in_progress') return 'task_running';
+    return 'task_done';
+  }
+  return 'chat';
+}
+
+function stripTaskPrefix(summary) {
+  return String(summary || '')
+    .replace(/^\[(待領任務|執行中|已完成)\]\s*/, '')
+    .trim();
+}
+
+function formatFlowDisplay(item) {
+  const kind = deriveItemKind(item);
+  const host = hostDisplayName(hostGroupKey(item.source_host));
+  const agent = item.display_name || item.ai_id || '';
+  const target = `${host} · ${agent}`;
+  const from = String(item.from_actor || '').trim();
+
+  if (kind === 'task_inbox') {
+    return {
+      tag: '待領',
+      toneClass: 'tone-inbox',
+      title: from ? `${from} → ${target}` : target,
+      nextHint: `下一步：叫 ${host} 的 ${agent} 領任務`
+    };
+  }
+  if (kind === 'task_running') {
+    return {
+      tag: '執行',
+      toneClass: 'tone-running',
+      title: from ? `${target}（← ${from}）` : target,
+      nextHint: `執行中：${host} 的 ${agent} 處理中`
+    };
+  }
+  if (kind === 'task_done') {
+    return {
+      tag: '已交回',
+      toneClass: 'tone-done',
+      title: from ? `${target} → ${from}` : target,
+      nextHint: from ? `下一步：由 ${from} 收回覆（結果已存於 03_done）` : '結果已存於 03_done'
+    };
+  }
+  if (item.status === 'waiting') {
+    return {
+      tag: '等你回',
+      toneClass: 'tone-chat',
+      title: target,
+      nextHint: `下一步：回到 ${host} 的 ${agent} 回覆或核准`
+    };
+  }
+  if (item.status === 'in_progress') {
+    return {
+      tag: '處理中',
+      toneClass: 'tone-running',
+      title: target,
+      nextHint: ''
+    };
+  }
+  return {
+    tag: '本輪結束',
+    toneClass: 'tone-done',
+    title: target,
+    nextHint: ''
+  };
 }
 
 async function fetchDashboard() {
@@ -305,12 +397,20 @@ function applyDemoMutation(bodyObj) {
 
 function render() {
   const data = state.dashboard;
+  const items = data.items || [];
   const counts = data.counts || { waiting: 0, in_progress: 0, done: 0 };
   const total = (counts.waiting || 0) + (counts.in_progress || 0) + (counts.done || 0);
+  const taskInboxCnt = counts.task_inbox !== undefined
+    ? counts.task_inbox
+    : items.filter((it) => deriveItemKind(it) === 'task_inbox').length;
+  const chatWaitCnt = counts.chat_waiting !== undefined
+    ? counts.chat_waiting
+    : items.filter((it) => deriveItemKind(it) === 'chat' && it.status === 'waiting').length;
 
   document.getElementById('waitingCount').textContent = `${counts.waiting || 0} 個`;
   document.getElementById('pillAll').textContent = String(total);
-  document.getElementById('pillWaiting').textContent = String(counts.waiting || 0);
+  document.getElementById('pillInbox').textContent = String(taskInboxCnt);
+  document.getElementById('pillChatWaiting').textContent = String(chatWaitCnt);
   document.getElementById('pillProgress').textContent = String(counts.in_progress || 0);
   document.getElementById('pillDone').textContent = String(counts.done || 0);
 
@@ -338,14 +438,8 @@ function hostGroupKey(sourceHost) {
 
 function hostDisplayName(key) {
   if (key === 'CLOUD') return '雲端';
-  if (key === 'ANY') return '共用';
+  if (key === 'ANY') return '不限';
   return key;
-}
-
-function hostIcon(key) {
-  if (key === 'CLOUD') return '☁️';
-  if (key === 'ANY') return '📦';
-  return '🖥️';
 }
 
 function hostSortOrder(a, b) {
@@ -379,7 +473,7 @@ function renderHostFilters(items) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `chip${state.hostFilter === key ? ' active' : ''}`;
-    btn.textContent = `${hostIcon(key)} ${hostDisplayName(key)}`;
+    btn.textContent = hostDisplayName(key);
     btn.addEventListener('click', () => {
       state.hostFilter = key;
       render();
@@ -435,9 +529,13 @@ function buildQuotaGroupCard(opts, quotas) {
     const right = document.createElement('span');
     right.className = 'quota-meta-right';
     const resetStr = q ? formatResetLabel(q.reset_at, q.remaining_pct) : '尚未同步';
-    right.textContent = usedPct !== null
-      ? `${resetStr} · 已用 ${usedPct}%`
-      : `${resetStr} · --`;
+    const resetSpan = document.createElement('span');
+    resetSpan.className = 'quota-reset';
+    resetSpan.textContent = `${resetStr} · `;
+    const pctSpan = document.createElement('span');
+    pctSpan.className = `quota-pct${usedPct !== null && usedPct >= 80 ? ' high' : ''}`;
+    pctSpan.textContent = usedPct !== null ? `${usedPct}%` : '--';
+    right.append(resetSpan, pctSpan);
     top.append(label, right);
 
     const track = document.createElement('div');
@@ -494,7 +592,7 @@ function renderQuotas(quotas) {
       glyph: '◈',
       glyphClass: 'quota-glyph-agy',
       title: 'AGY',
-      defaultBarColor: '#38bdf8',
+      defaultBarColor: '#3b82f6',
       rows: [
         { key: 'agy_gemini_5h', label: 'Gemini · 5 小時' },
         { key: 'agy_gemini_weekly', label: 'Gemini · 每週' },
@@ -534,33 +632,43 @@ function renderAiFilters(configList) {
 }
 
 function createFeedCardElement(item, schemeMap) {
-  const meta = statusDisplay(item.status);
-  const hostKey = hostGroupKey(item.source_host);
-  const hostLabel = hostDisplayName(hostKey);
+  const flow = formatFlowDisplay(item);
 
   const card = document.createElement('article');
   card.className = 'feed-card';
-
-  const dot = document.createElement('div');
-  dot.className = `status-dot ${item.status}`;
-  dot.textContent = meta.symbol;
 
   const body = document.createElement('div');
   body.className = 'feed-body';
 
   const top = document.createElement('div');
   top.className = 'feed-top';
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'feed-title-wrap';
+  const tag = document.createElement('span');
+  tag.className = `flow-tag ${flow.toneClass}`;
+  tag.textContent = flow.tag;
   const title = document.createElement('span');
   title.className = 'feed-title';
-  title.textContent = `${hostLabel} · ${item.display_name || item.ai_id} ${meta.label}`;
+  title.textContent = flow.title;
+  titleWrap.append(tag, title);
+
   const dt = document.createElement('span');
   dt.className = 'feed-date';
   dt.textContent = formatShortDateTime(item.updated_at);
-  top.append(title, dt);
+  top.append(titleWrap, dt);
 
   const summary = document.createElement('div');
   summary.className = 'feed-summary';
-  summary.textContent = item.summary || '（無摘要）';
+  summary.textContent = stripTaskPrefix(item.summary) || '（無摘要）';
+
+  body.append(top, summary);
+
+  if (flow.nextHint) {
+    const next = document.createElement('div');
+    next.className = 'feed-next';
+    next.textContent = flow.nextHint;
+    body.appendChild(next);
+  }
 
   const actions = document.createElement('div');
   actions.className = 'feed-actions';
@@ -569,11 +677,11 @@ function createFeedCardElement(item, schemeMap) {
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
     doneBtn.className = 'mini-btn';
-    doneBtn.textContent = '標記已完成';
+    doneBtn.textContent = '標記已處理';
     doneBtn.addEventListener('click', async () => {
       try {
         await postAction({ action: 'mark_status', id: item.id, status: 'done' });
-        showToast('已更新為已完成');
+        showToast('已更新為已交回');
       } catch (e) {
         showToast(e.message);
       }
@@ -604,9 +712,17 @@ function createFeedCardElement(item, schemeMap) {
     actions.appendChild(openLink);
   }
 
-  body.append(top, summary, actions);
-  card.append(dot, body);
+  body.appendChild(actions);
+  card.appendChild(body);
   return card;
+}
+
+function matchesStatusFilter(item, filter) {
+  if (filter === 'all') return true;
+  const kind = deriveItemKind(item);
+  if (filter === 'task_inbox') return kind === 'task_inbox';
+  if (filter === 'chat_waiting') return kind === 'chat' && item.status === 'waiting';
+  return item.status === filter;
 }
 
 function renderFeed(items, configList) {
@@ -615,7 +731,7 @@ function renderFeed(items, configList) {
 
   const schemeMap = new Map(configList.map((c) => [c.ai_id, c.app_scheme || '']));
   const filtered = items.filter((it) => {
-    if (state.statusFilter !== 'all' && it.status !== state.statusFilter) return false;
+    if (!matchesStatusFilter(it, state.statusFilter)) return false;
     if (state.hostFilter !== 'all' && hostGroupKey(it.source_host) !== state.hostFilter) return false;
     if (state.aiFilter !== 'all' && it.ai_id !== state.aiFilter) return false;
     return true;
@@ -655,12 +771,12 @@ function renderFeed(items, configList) {
     head.className = 'host-section-head';
     const badge = document.createElement('span');
     badge.className = 'host-badge';
-    badge.textContent = `${hostIcon(key)} ${hostDisplayName(key)}`;
+    badge.textContent = hostDisplayName(key);
 
     const countSpan = document.createElement('span');
     countSpan.className = 'host-section-count';
     countSpan.textContent = waitingCnt > 0
-      ? `等你回覆 ${waitingCnt} · 共 ${groupItems.length} 筆`
+      ? `待處理 ${waitingCnt} · 共 ${groupItems.length} 筆`
       : `共 ${groupItems.length} 筆`;
     head.append(badge, countSpan);
     section.appendChild(head);

@@ -43,7 +43,7 @@ function makeDriveFolder(spec = {}) {
 }
 
 /** 用記憶體試算表執行真正的 gas/Code.gs（只用假資料）。 */
-export function createGas({ lockAvailable = true, scriptProperties = {}, driveFolders = {} } = {}) {
+export function createGas({ lockAvailable = true, scriptProperties = {}, driveFolders = {}, omitFromActorHeader = false } = {}) {
   const raw = {};
   const calls = [];
   const triggers = [];
@@ -51,7 +51,12 @@ export function createGas({ lockAvailable = true, scriptProperties = {}, driveFo
   // Google Sheets 會把開頭的單引號當成「純文字」標記，讀回時不含單引號
   const read = (v) => (typeof v === 'string' && v.startsWith("'") ? v.slice(1) : v);
   const sheets = {};
-  for (const [name, headers] of Object.entries(HEADERS)) {
+  for (const [name, baseHeaders] of Object.entries(HEADERS)) {
+    const headers = name === 'status_feed' && omitFromActorHeader
+      ? baseHeaders.slice()
+      : name === 'status_feed'
+        ? [...baseHeaders, 'from_actor']
+        : baseHeaders.slice();
     const grid = [headers.slice()];
     if (name === 'config') {
       for (const row of DEFAULT_CONFIG_ROWS) grid.push([...row]);
@@ -59,11 +64,15 @@ export function createGas({ lockAvailable = true, scriptProperties = {}, driveFo
     raw[name] = grid;
     sheets[name] = {
       getLastRow: () => grid.length,
-      getLastColumn: () => headers.length,
+      getLastColumn: () => grid[0].length,
       appendRow: (r) => { grid.push([...r]); },
-      getRange: (row, _col, n) => ({
+      getRange: (row, col, n) => ({
         getValues: () => grid.slice(row - 1, row - 1 + n).map((r) => r.map(read)),
-        setValues: (v) => { grid[row - 1] = [...v[0]]; }
+        setValues: (v) => { grid[row - 1] = [...v[0]]; },
+        setValue: (v) => {
+          while (grid[row - 1].length < col) grid[row - 1].push('');
+          grid[row - 1][col - 1] = v;
+        }
       })
     };
   }

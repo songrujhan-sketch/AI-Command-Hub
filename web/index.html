@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#1B2F4A">
+  <meta name="theme-color" content="#191917">
   <title>AI Command Hub</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./styles.css">
@@ -14,7 +14,7 @@
   <div class="app-shell">
     <header class="topbar">
       <div>
-        <div class="eyebrow">等你回覆的 AI</div>
+        <div class="eyebrow">待處理項目</div>
         <div class="hero-row">
           <h1 id="waitingCount" class="hero-count">0 個</h1>
           <span id="modeBadge" class="mode-badge">Demo</span>
@@ -34,31 +34,35 @@
         <span>全部</span>
         <strong id="pillAll">0</strong>
       </button>
-      <button class="pill" data-status="waiting" type="button">
-        <span>等你回覆</span>
-        <strong id="pillWaiting">0</strong>
+      <button class="pill" data-status="task_inbox" type="button">
+        <span>待領任務</span>
+        <strong id="pillInbox">0</strong>
+      </button>
+      <button class="pill" data-status="chat_waiting" type="button">
+        <span>等你回</span>
+        <strong id="pillChatWaiting">0</strong>
       </button>
       <button class="pill" data-status="in_progress" type="button">
-        <span>進行中</span>
+        <span>執行中</span>
         <strong id="pillProgress">0</strong>
       </button>
       <button class="pill" data-status="done" type="button">
-        <span>已完成</span>
+        <span>已交回</span>
         <strong id="pillDone">0</strong>
       </button>
     </section>
 
     <section class="panel" aria-label="額度監控">
       <div class="panel-header">
-        <h2>額度使用率（已用％ / 重設時間）</h2>
-        <span class="panel-hint">Gemini App / Muse 額度充裕（無公開 API）</span>
+        <h2>額度使用率</h2>
+        <span class="panel-hint">已用％ / 重設時間</span>
       </div>
       <div id="quotaGrid" class="quota-groups"></div>
     </section>
 
     <section class="panel" aria-label="各 AI 狀態">
       <div class="panel-header">
-        <h2>各環境 × AI 狀態</h2>
+        <h2>任務流向</h2>
         <div class="view-toggle" role="group" aria-label="檢視模式">
           <button id="viewGroupedBtn" class="chip active" type="button">分組</button>
           <button id="viewFlatBtn" class="chip" type="button">總表</button>

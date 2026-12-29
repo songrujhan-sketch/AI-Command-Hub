@@ -247,3 +247,32 @@ test('setupCloudTaskQueueTrigger 重複呼叫只保留 1 個每 10 分鐘觸發�
   assert.equal(gas.triggers[0].getHandlerFunction(), 'syncTaskQueueFromDrive');
   assert.equal(gas.triggers[0].minutes, 10);
 });
+
+test('status_feed 缺少 from_actor 欄時自動補上，且 dashboard 回傳流向統計與項目類別', () => {
+  const gas = createGas({ omitFromActorHeader: true });
+  upsert(
+    gas,
+    item('tq_1', { ai_id: 'agy', task_ref: 'taskq:c1', status: 'waiting', from_actor: 'AGY', source_host: 'PC-2' }),
+    item('tq_2', { ai_id: 'muse', task_ref: 'taskq:c2', status: 'done', from_actor: 'Claude', source_host: 'CLOUD' }),
+    item('claude_chat', { ai_id: 'claude', task_ref: 'claude_code:PC-1:s1', status: 'waiting', source_host: 'PC-1' })
+  );
+
+  assert.equal(gas.raw.status_feed[0].includes('from_actor'), true);
+
+  const dash = gas.get({ action: 'dashboard' });
+  assert.equal(dash.ok, true);
+  assert.equal(dash.counts.waiting, 2);
+  assert.equal(dash.counts.task_inbox, 1);
+  assert.equal(dash.counts.chat_waiting, 1);
+  assert.equal(dash.counts.task_done, 1);
+
+  const byId = Object.fromEntries(dash.items.map((x) => [x.id, x]));
+  assert.equal(byId.tq_1.from_actor, 'AGY');
+  assert.equal(byId.tq_1.item_kind, 'task_inbox');
+  assert.equal(byId.tq_2.from_actor, 'Claude');
+  assert.equal(byId.tq_2.item_kind, 'task_done');
+  assert.equal(byId.claude_chat.item_kind, 'chat');
+
+  const phiRes = upsert(gas, item('tq_phi', { task_ref: 'taskq:c3', from_actor: 'MRN12345678' }));
+  assert.equal(phiRes.rejected.length, 1);
+});
