@@ -42,7 +42,7 @@ async function loadConfig(configPath) {
     syncStatePath: path.join(os.homedir(), '.ai-command-hub', 'sync-state.json'),
     maxDoneAgeHours: 72,
     codexEnabled: false,
-    scanTaskQueue: true,
+    scanTaskQueue: false, // 任務匣由 GAS 雲端排程掃描，電腦關機也會更新
     hostAliases: {}
   };
 
@@ -59,15 +59,23 @@ async function loadConfig(configPath) {
   }
 }
 
+// 設定檔仍是範本的佔位文字時要明講，否則排程會一直失敗卻看不出原因
+const isConfigured = (cfg) => /^https:\/\/script\.google\.com\/macros\/s\/(?!YOUR_)[^<>]+\/exec/.test(cfg.gasUrl)
+  && Boolean(cfg.token) && !/^(<|REPLACE_)/.test(cfg.token);
+
+// 重試也不會成功的錯誤
+const PERMANENT_ERRORS = new Set(['UNAUTHORIZED', 'NOT_FOUND', 'UNKNOWN_ACTION', 'INVALID_JSON', 'MISSING_STATUS_SHEET', 'MISSING_QUOTA_SHEET']);
+
 async function postToGas(gasUrl, bodyObj) {
   let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
     try {
       const res = await fetch(gasUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(bodyObj),
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(25000) // GAS 等 Lock 最多 10 秒，再加冷啟動
       });
       const text = await res.text();
       let json;
@@ -84,6 +92,7 @@ async function postToGas(gasUrl, bodyObj) {
       return json;
     } catch (err) {
       lastErr = err;
+      if (PERMANENT_ERRORS.has(err.code)) break;
     }
   }
   throw lastErr;
@@ -95,7 +104,7 @@ export async function runSync(options = {}) {
   const hostAliases = cfg.hostAliases || {};
   const hostName = normalizeHost(cfg.hostName || os.hostname(), hostAliases) || os.hostname();
 
-  const scanTaskQueue = cfg.scanTaskQueue !== false;
+  const scanTaskQueue = cfg.scanTaskQueue === true;
   const [agyResult, taskResult, claudeResult, codexResult] = await Promise.all([
     collectAgyUsage(hostName, nowIso),
     scanTaskQueue
@@ -145,8 +154,8 @@ export async function runSync(options = {}) {
     };
   }
 
-  if (!cfg.gasUrl || !cfg.token) {
-    throw new Error(`缺少 gasUrl 或 token，請先設定 ${options.configPath}`);
+  if (!isConfigured(cfg)) {
+    throw new Error(`gasUrl 或 token 尚未填寫（或仍是範本文字），請先設定 ${options.configPath}`);
   }
 
   const results = {};

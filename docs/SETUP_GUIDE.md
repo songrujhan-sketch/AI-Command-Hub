@@ -21,6 +21,8 @@
 ### 更新既有部署
 `gas/Code.gs` 有改動時，貼上新版並儲存，再到 **部署 → 管理部署作業 → 編輯（鉛筆）→ 版本選「新版本」→ 部署**。這樣網址不變；若改用「新增部署作業」會產生新網址，所有裝置都要重新設定。
 
+排程間隔有改動時，還要在編輯器再執行一次 `setupCloudTaskQueueTrigger`，新間隔才會生效。
+
 ---
 
 ## 二、設定 Windows 本機自動採集器（每台電腦約 2 分鐘）
@@ -48,7 +50,7 @@
    node collector/sync.mjs
    ```
    此時打開 `AI_Command_Hub_Log` 的 `quota_snapshot` 與 `status_feed`，應可見最新同步時間。
-4. 註冊每 10 分鐘自動同步排程：
+4. 註冊每 5 分鐘自動同步排程：
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\collector\install-scheduler.ps1
    ```
@@ -79,16 +81,16 @@
 
 ## 四、啟用 Google 雲端 24/7 自動掃描 `AI_TaskQueue`（電腦關機也能更新）
 
-若希望三台電腦都關機（例如週末）時，手機依然能每 10 分鐘自動更新任務匣（`Muse`、`Gemini App`、`Claude Duet` 與各機任務單）：
+若希望三台電腦都關機（例如週末）時，手機依然能每 5 分鐘自動更新任務匣（`Muse`、`Gemini App`、`Claude Duet` 與各機任務單）：
 
 1. 打開 `AI_Command_Hub_Log` → **擴充功能 → Apps Script**，確認已貼上最新版 [`gas/Code.gs`](../gas/Code.gs) 並儲存。
 2. 左側 **專案設定 → 指令碼屬性**，新增以下兩項屬性：
    - `TASKQUEUE_FOLDER_ID`：Google Drive 中 `AI_TaskQueue` 資料夾的 ID（網址 `/folders/` 後方那串）
    - `HOST_ALIASES`（選填）：主機簡稱對照 JSON（例 `{"WORKSTATION-2-RAW":"WORKSTATION-2"}`）
 3. 回到程式碼編輯頁，在上方函式下拉選單選 **`setupCloudTaskQueueTrigger`**，按 **「執行」**（第一次執行會請你授權 Google Drive 讀取權限，同意即可）。
-   - 執行完畢即自動建立每 10 分鐘雲端排程並立即跑完第一次掃描。
+   - 執行完畢即自動建立每 5 分鐘雲端排程並立即跑完第一次掃描。
    - 如需停用雲端排程，選 `removeCloudTaskQueueTrigger` 按執行即可。
-4. （選配）確認雲端排程正常運作後，可將各台電腦 `%USERPROFILE%\.ai-command-hub\config.json` 中的 `"scanTaskQueue"` 改為 `false`，讓電腦只專心同步本機 AGY 額度與 Claude Code 對話狀態。
+4. 電腦端預設不掃描任務匣（`"scanTaskQueue": false`），只上傳雲端拿不到的本機資料：AGY 額度與 Claude Code 對話狀態。舊的 `config.json` 若寫著 `true`，確認雲端排程正常後改成 `false`；沒有啟用雲端排程時才設 `true`。
 
 ---
 

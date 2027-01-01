@@ -27,12 +27,14 @@ function makeIterator(items) {
 function makeDriveFolder(spec = {}) {
   const folders = spec.folders || {};
   const files = (spec.files || []).map((f) => ({
+    getId: () => f.id || f.name,
     getName: () => f.name,
     getMimeType: () => f.mimeType || 'text/markdown',
     getSize: () => (f.content ? Buffer.byteLength(f.content, 'utf8') : 0),
     getLastUpdated: () => new Date(f.mtimeMs ?? Date.now()),
     getBlob: () => {
       if (f.forbidRead) throw new Error(`SHOULD_NOT_READ_BLOB:${f.name}`);
+      f.reads = (f.reads || 0) + 1;
       return { getDataAsString: () => String(f.content || '') };
     }
   }));
@@ -68,7 +70,7 @@ export function createGas({ lockAvailable = true, scriptProperties = {}, driveFo
       appendRow: (r) => { grid.push([...r]); },
       getRange: (row, col, n) => ({
         getValues: () => grid.slice(row - 1, row - 1 + n).map((r) => r.map(read)),
-        setValues: (v) => { grid[row - 1] = [...v[0]]; },
+        setValues: (v) => { calls.push('write'); grid[row - 1] = [...v[0]]; },
         setValue: (v) => {
           while (grid[row - 1].length < col) grid[row - 1].push('');
           grid[row - 1][col - 1] = v;
@@ -76,7 +78,18 @@ export function createGas({ lockAvailable = true, scriptProperties = {}, driveFo
       })
     };
   }
+  const cache = new Map();
   const ctx = {
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k) => (cache.has(k) ? cache.get(k) : null),
+        put: (k, v) => {
+          if (Buffer.byteLength(v, 'utf8') > 100 * 1024) throw new Error('Argument too large');
+          cache.set(k, v);
+        },
+        remove: (k) => { cache.delete(k); }
+      })
+    },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'sha256' },
       Charset: { UTF_8: 'utf8' },
@@ -126,6 +139,7 @@ export function createGas({ lockAvailable = true, scriptProperties = {}, driveFo
   vm.runInContext(fs.readFileSync(new URL('../../gas/Code.gs', import.meta.url), 'utf8'), ctx);
   return {
     calls,
+    cache,
     raw,
     triggers,
     containsSuspectedPhi: (t) => ctx.containsSuspectedPhi(t),

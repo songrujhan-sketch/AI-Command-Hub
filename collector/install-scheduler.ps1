@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    安裝或移除 AI Command Hub 的 Windows 工作排程（每 10 分鐘背景靜默同步一次）。
+    安裝或移除 AI Command Hub 的 Windows 工作排程（每 5 分鐘背景靜默同步一次）。
 .EXAMPLE
     .\install-scheduler.ps1
     .\install-scheduler.ps1 -IntervalMinutes 15
     .\install-scheduler.ps1 -Uninstall
 #>
 param(
-    [int]$IntervalMinutes = 10,
+    [int]$IntervalMinutes = 5,
     [string]$ConfigPath = "$env:USERPROFILE\.ai-command-hub\config.json",
     [switch]$Uninstall
 )
@@ -40,6 +40,8 @@ if (-not (Test-Path $SyncScript)) {
 if (-not (Test-Path $ConfigPath)) {
     Write-Warning "尚未偵測到設定檔：$ConfigPath"
     Write-Warning "請先複製 config.example.json 至上述路徑並填入 gasUrl 與 token。"
+} elseif ((Get-Content -Raw -Encoding UTF8 $ConfigPath) -match '<PASTE|YOUR_DEPLOYMENT_ID|REPLACE_WITH') {
+    Write-Warning "設定檔仍是範本文字，填好 gasUrl 與 token 之前不會上傳任何資料：$ConfigPath"
 }
 
 $NodeArgs = "`"$SyncScript`" --config `"$ConfigPath`""
@@ -58,7 +60,8 @@ $Settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
     -Hidden `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+    -StartWhenAvailable `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 4)
 
 Register-ScheduledTask -TaskName $TaskName `
     -Action $Action `

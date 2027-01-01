@@ -61,4 +61,4 @@
 - **`Notification` 的 matcher 不可省略**：少了它，Claude 答完約 60 秒後的閒置通知也會觸發 hook。
 - **若原本已有 `statusLine`**：例如原本有接 `ccusage`，請勿直接覆蓋，可請 Claude Code 幫你用一個 wrapper script 同時呼叫兩者（或由 `statusline-hook.mjs` 讀取狀態後再輸出）。
 - **隱私保證**：`notify-hook.mjs` 僅記錄資料夾名稱與事件狀態，不會擷取對話內容或檔案程式碼，且寫入前仍會經過 `phi-guard.mjs` 檢查。
-- **跨機同步**：本機寫入上述檔案後，會由每 10 分鐘執行一次的 `collector/sync.mjs` 自動上傳至 Google Sheet。若整天只用手機版 Claude / Duet 而未開啟任何電腦的 Claude Code，手機會自動標註「快照」與最後同步時間。
+- **跨機同步**：本機寫入上述檔案後，會由每 5 分鐘執行一次的 `collector/sync.mjs` 自動上傳至 Google Sheet。若整天只用手機版 Claude / Duet 而未開啟任何電腦的 Claude Code，手機會自動標註「快照」與最後同步時間。

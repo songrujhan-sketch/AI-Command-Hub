@@ -160,14 +160,33 @@ const DEMO_DATA = {
   ]
 };
 
+const AUTO_REFRESH_MS = 60 * 1000;
+const EMPTY_DATA = { ok: true, generated_at: '', counts: {}, items: [], quotas: [], config: [] };
+
+const initialCfg = loadLocalCfg();
 const state = {
-  cfg: loadLocalCfg(),
-  dashboard: structuredClone(DEMO_DATA),
+  cfg: initialCfg,
+  dashboard: initialDashboard(initialCfg),
+  offline: false,
   statusFilter: 'all',
   hostFilter: 'all',
   aiFilter: 'all',
   viewMode: 'grouped'
 };
+
+function isLiveCfg(cfg) {
+  return !cfg.demoMode && Boolean(cfg.gasUrl && cfg.token);
+}
+
+/** 正式模式先顯示上次的資料，不必等雲端回應；絕不混入範例資料。 */
+function initialDashboard(cfg) {
+  if (!isLiveCfg(cfg)) return structuredClone(DEMO_DATA);
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_CACHE_KEY)) || structuredClone(EMPTY_DATA);
+  } catch {
+    return structuredClone(EMPTY_DATA);
+  }
+}
 
 function loadLocalCfg() {
   try {
@@ -317,30 +336,66 @@ function formatFlowDisplay(item) {
   };
 }
 
-async function fetchDashboard() {
-  if (state.cfg.demoMode || !state.cfg.gasUrl || !state.cfg.token) {
+function applyDashboard(data) {
+  state.dashboard = data;
+  state.offline = false;
+  try {
+    localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // 儲存空間不足不影響顯示
+  }
+  render();
+}
+
+async function requestDashboard(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000), cache: 'no-store' });
+  const data = await res.json();
+  if (!data?.ok) throw new Error(data?.error || 'API 回傳錯誤');
+  return data;
+}
+
+// 每次讀取的序號：較慢的舊回應不能蓋掉之後的操作結果
+let loadSeq = 0;
+let autoRefreshing = false;
+
+/** @returns {Promise<boolean>} 是否取得最新資料 */
+async function fetchDashboard({ fresh = false, silent = false } = {}) {
+  if (!isLiveCfg(state.cfg)) {
     render();
-    return;
+    return true;
   }
 
   const sep = state.cfg.gasUrl.includes('?') ? '&' : '?';
-  const url = `${state.cfg.gasUrl}${sep}action=dashboard&token=${encodeURIComponent(state.cfg.token)}`;
+  const url = `${state.cfg.gasUrl}${sep}action=dashboard&token=${encodeURIComponent(state.cfg.token)}${fresh ? '&fresh=1' : ''}`;
+  loadSeq += 1;
+  const seq = loadSeq;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
-    const data = await res.json();
-    if (!data?.ok) throw new Error(data?.error || 'API 回傳錯誤');
-    state.dashboard = data;
-    localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(data));
-    render();
-  } catch (err) {
-    const cached = localStorage.getItem(STORAGE_CACHE_KEY);
-    if (cached) {
-      state.dashboard = JSON.parse(cached);
-      render();
-      showToast('連線逾時，已載入離線快取');
-    } else {
-      showToast(`讀取失敗：${err?.message || err}`);
+    let data;
+    try {
+      data = await requestDashboard(url);
+    } catch (err) {
+      if (err?.message === 'UNAUTHORIZED') throw err;
+      data = await requestDashboard(url); // GAS 冷啟動偶爾逾時，重試一次
     }
+    if (seq === loadSeq) applyDashboard(data);
+    return true;
+  } catch (err) {
+    if (seq !== loadSeq) return false;
+    state.offline = true;
+    render();
+    if (!silent) showToast(`讀取失敗，顯示上次資料：${err?.message || err}`);
+    return false;
+  }
+}
+
+/** 畫面在前景時才更新；iPhone 從背景切回 PWA 不會重新載入頁面，要自己補抓。 */
+async function autoRefresh() {
+  if (document.hidden || autoRefreshing || !isLiveCfg(state.cfg)) return;
+  autoRefreshing = true;
+  try {
+    await fetchDashboard({ silent: true });
+  } finally {
+    autoRefreshing = false;
   }
 }
 
@@ -354,14 +409,19 @@ async function postAction(bodyObj) {
   const res = await fetch(state.cfg.gasUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...bodyObj, token: state.cfg.token }),
-    signal: AbortSignal.timeout(15000)
+    body: JSON.stringify({ ...bodyObj, token: state.cfg.token, return_dashboard: true }),
+    signal: AbortSignal.timeout(25000)
   });
   const json = await res.json();
   if (!json?.ok) {
     throw new Error(json?.error || '操作失敗');
   }
-  await fetchDashboard();
+  if (json.dashboard) {
+    loadSeq += 1; // 作廢還在路上的舊讀取
+    applyDashboard(json.dashboard);
+  } else {
+    await fetchDashboard(); // 尚未部署新版 GAS
+  }
   return json;
 }
 
@@ -415,11 +475,11 @@ function render() {
   document.getElementById('pillDone').textContent = String(counts.done || 0);
 
   const badge = document.getElementById('modeBadge');
-  const isLive = !state.cfg.demoMode && Boolean(state.cfg.gasUrl && state.cfg.token);
-  badge.textContent = isLive ? 'Live' : 'Demo';
-  badge.classList.toggle('live', isLive);
+  const isLive = isLiveCfg(state.cfg);
+  badge.textContent = !isLive ? 'Demo' : state.offline ? '離線' : 'Live';
+  badge.classList.toggle('live', isLive && !state.offline);
 
-  document.getElementById('syncMeta').textContent = `最後更新：${formatShortDateTime(data.generated_at)}`;
+  document.getElementById('syncMeta').textContent = `${state.offline ? '連線失敗，顯示上次資料' : '最後更新'}：${formatShortDateTime(data.generated_at)}`;
 
   renderQuotas(data.quotas || []);
   renderHostFilters(data.items || []);
@@ -838,9 +898,9 @@ function bindEvents() {
     render();
   });
 
-  document.getElementById('refreshBtn').addEventListener('click', () => {
-    fetchDashboard();
-    showToast('已重新同步');
+  document.getElementById('refreshBtn').addEventListener('click', async () => {
+    showToast('更新中…');
+    if (await fetchDashboard({ fresh: true })) showToast('已更新');
   });
 
   const settingsDialog = document.getElementById('settingsDialog');
@@ -859,9 +919,11 @@ function bindEvents() {
     const token = document.getElementById('tokenInput').value.trim();
     const demoMode = document.getElementById('demoModeInput').checked;
     saveLocalCfg({ gasUrl, token, demoMode });
+    state.dashboard = initialDashboard(state.cfg);
+    state.offline = false;
     settingsDialog.close();
-    await fetchDashboard();
-    showToast('設定已儲存');
+    render();
+    if (await fetchDashboard()) showToast('設定已儲存');
   });
 
   const addDialog = document.getElementById('addDialog');
@@ -897,4 +959,8 @@ function bindEvents() {
 }
 
 bindEvents();
+render();
 fetchDashboard();
+setInterval(autoRefresh, AUTO_REFRESH_MS);
+document.addEventListener('visibilitychange', autoRefresh);
+window.addEventListener('online', autoRefresh);
