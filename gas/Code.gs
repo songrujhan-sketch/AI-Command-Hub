@@ -312,6 +312,35 @@ function buildDashboard_(ss) {
   };
 }
 
+var DASHBOARD_CACHE_KEY_ = 'dashboard_v1';
+// 要長於雲端排程間隔（5 分鐘），兩次寫入之間的讀取才會命中
+var DASHBOARD_CACHE_SECONDS_ = 600;
+
+/**
+ * 重建看板並放進快取，讓手機讀取時不必開試算表。
+ * 只在持有 Lock 的寫入流程呼叫：讀取端若也寫快取，可能用舊資料蓋掉剛寫入的新資料。
+ */
+function refreshDashboardCache_(ss) {
+  var cache = CacheService.getScriptCache();
+  try {
+    var dashboard = buildDashboard_(ss);
+    cache.put(DASHBOARD_CACHE_KEY_, JSON.stringify(dashboard), DASHBOARD_CACHE_SECONDS_);
+    return dashboard;
+  } catch (err) {
+    // 例如超過快取單筆 100KB 上限：清掉舊快取，改由讀取端直接讀試算表
+    try { cache.remove(DASHBOARD_CACHE_KEY_); } catch (ignore) {}
+    return null;
+  }
+}
+
+function readDashboardCache_() {
+  try {
+    return JSON.parse(CacheService.getScriptCache().get(DASHBOARD_CACHE_KEY_) || 'null');
+  } catch (err) {
+    return null;
+  }
+}
+
 function doGet(e) {
   var params = (e && e.parameter) ? e.parameter : {};
   var expectedToken = getHubToken_();
@@ -320,10 +349,11 @@ function doGet(e) {
   }
 
   var action = String(params.action || 'dashboard').trim();
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
 
   if (action === 'dashboard') {
-    return jsonResponse_(buildDashboard_(ss));
+    // fresh=1：使用者手動重新整理，略過快取（例如剛直接改過試算表）
+    var cached = params.fresh === '1' ? null : readDashboardCache_();
+    return jsonResponse_(cached || buildDashboard_(SpreadsheetApp.getActiveSpreadsheet()));
   }
   if (action === 'ping') {
     return jsonResponse_({ ok: true, pong: nowTaipeiIso_() });
@@ -360,6 +390,7 @@ function handleUpsertStatus_(ss, items) {
   }
 
   var upserted = 0;
+  var unchanged = 0;
   var skipped = 0;
   var rejected = [];
   for (var j = 0; j < items.length; j++) {
@@ -425,6 +456,11 @@ function handleUpsertStatus_(ss, items) {
     };
 
     var rowArr = rowToArray_(headers, record);
+    // 雲端排程每次都送出全部任務卡，沒變的列不重寫，才不會長時間占住 Lock
+    if (existing && JSON.stringify(rowArr.map(String)) === JSON.stringify(rowToArray_(headers, existing.data).map(String))) {
+      unchanged += 1;
+      continue;
+    }
     if (existing) {
       sheet.getRange(existing.rowIndex, 1, 1, headers.length).setValues([rowArr]);
       existing.data = record;
@@ -439,7 +475,7 @@ function handleUpsertStatus_(ss, items) {
     upserted += 1;
   }
 
-  return { ok: true, upserted: upserted, skipped: skipped, rejected: rejected };
+  return { ok: true, upserted: upserted, unchanged: unchanged, skipped: skipped, rejected: rejected };
 }
 
 function handleUpsertQuotas_(ss, quotas) {
@@ -570,6 +606,24 @@ function handleToggleAi_(ss, payload) {
   return { ok: true, ai_id: aiId, enabled: nextEnabled };
 }
 
+function handlePostAction_(ss, action, payload) {
+  if (action === 'upsert_status') {
+    var isBatch = Array.isArray(payload.items);
+    var result = handleUpsertStatus_(ss, isBatch ? payload.items : [payload.item || payload]);
+    // 手機單筆新增時，被拒絕要讓畫面顯示錯誤
+    if (!isBatch && result.ok && result.rejected.length > 0) {
+      return { ok: false, error: 'PHI_REJECTED' };
+    }
+    return result;
+  }
+  if (action === 'upsert_quotas') {
+    return handleUpsertQuotas_(ss, Array.isArray(payload.quotas) ? payload.quotas : (Array.isArray(payload.items) ? payload.items : []));
+  }
+  if (action === 'mark_status') return handleMarkStatus_(ss, payload);
+  if (action === 'toggle_ai') return handleToggleAi_(ss, payload);
+  return { ok: false, error: 'UNKNOWN_ACTION' };
+}
+
 function doPost(e) {
   var payload = {};
   try {
@@ -593,26 +647,13 @@ function doPost(e) {
   }
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    if (action === 'upsert_status') {
-      var isBatch = Array.isArray(payload.items);
-      var result = handleUpsertStatus_(ss, isBatch ? payload.items : [payload.item || payload]);
-      // 手機單筆新增時，被拒絕要讓畫面顯示錯誤
-      if (!isBatch && result.ok && result.rejected.length > 0) {
-        return jsonResponse_({ ok: false, error: 'PHI_REJECTED' });
-      }
-      return jsonResponse_(result);
+    var result = handlePostAction_(ss, action, payload);
+    if (result.ok) {
+      var dashboard = refreshDashboardCache_(ss);
+      // 手機操作後直接用這份更新畫面，省一次往返
+      if (payload.return_dashboard && dashboard) result.dashboard = dashboard;
     }
-    if (action === 'upsert_quotas') {
-      var quotas = Array.isArray(payload.quotas) ? payload.quotas : (Array.isArray(payload.items) ? payload.items : []);
-      return jsonResponse_(handleUpsertQuotas_(ss, quotas));
-    }
-    if (action === 'mark_status') {
-      return jsonResponse_(handleMarkStatus_(ss, payload));
-    }
-    if (action === 'toggle_ai') {
-      return jsonResponse_(handleToggleAi_(ss, payload));
-    }
-    return jsonResponse_({ ok: false, error: 'UNKNOWN_ACTION' });
+    return jsonResponse_(result);
   } finally {
     try {
       SpreadsheetApp.flush(); // 先確實寫入，下一台電腦取得 Lock 後才不會讀到舊資料
@@ -839,10 +880,30 @@ function parseCloudTaskItem_(content, fileName, folderName, mimeType, options) {
   };
 }
 
+/** 只留 frontmatter 與標題，任務卡其餘內容不放進快取。 */
+function cardHeaderOnly_(content) {
+  var fmBlock = content.match(/^---\r?\n[\s\S]*?\r?\n---/);
+  var header = fmBlock ? fmBlock[0] : content.slice(0, content.length - parseTaskFrontmatter_(content).body.length);
+  var title = content.slice(header.length).match(/^#\s+(.+)$/m);
+  return header + '\n' + (title ? '\n' + title[0] : '');
+}
+
+/**
+ * 檔案沒變就用快取，不重新下載：個人帳號的觸發器每天總執行時間有上限（90 分鐘），
+ * 每 5 分鐘都重讀全部任務卡會用完額度，當天的雲端更新就會停掉。
+ */
 function readDriveMarkdownSafe_(file) {
   try {
+    // 檔名可能是 .md，實際卻是 Google 文件；getBlob 會得到 PDF 亂碼，也違反不讀 Google 文件的規則
+    if (isDriveGoogleDoc_(file.getName(), file.getMimeType())) return '';
     if (file.getSize && file.getSize() > CLOUD_MAX_MD_BYTES_) return '';
-    return file.getBlob().getDataAsString('UTF-8');
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'card_' + file.getId() + '_' + file.getLastUpdated().getTime();
+    var hit = cache.get(cacheKey);
+    if (hit !== null) return hit;
+    var header = cardHeaderOnly_(file.getBlob().getDataAsString('UTF-8'));
+    try { cache.put(cacheKey, header, 21600); } catch (ignore) {}
+    return header;
   } catch (err) {
     return '';
   }
@@ -854,7 +915,7 @@ function findChildFolderByName_(parentFolder, name) {
 }
 
 /**
- * 由 Google Apps Script 雲端每 10 分鐘自動執行，掃描 Google Drive 的 AI_TaskQueue，
+ * 由 Google Apps Script 雲端每 5 分鐘自動執行，掃描 Google Drive 的 AI_TaskQueue，
  * 更新 status_feed 並自動歸檔已消失或逾期的任務卡（完全不依賴本機電腦開機）。
  */
 function syncTaskQueueFromDrive() {
@@ -999,6 +1060,7 @@ function syncTaskQueueFromDrive() {
       }
     }
 
+    refreshDashboardCache_(ss);
     return {
       ok: true,
       scanned: items.length,
@@ -1017,14 +1079,14 @@ function syncTaskQueueFromDrive() {
 }
 
 /**
- * 一鍵建立每 10 分鐘雲端排程並立即執行一次測試。
+ * 一鍵建立每 5 分鐘雲端排程並立即執行一次測試。
  * 在 Apps Script 編輯器上方下拉選取此函式並按「執行」即可。
  */
 function setupCloudTaskQueueTrigger() {
   removeCloudTaskQueueTrigger();
   ScriptApp.newTrigger('syncTaskQueueFromDrive')
     .timeBased()
-    .everyMinutes(10)
+    .everyMinutes(5)
     .create();
   return syncTaskQueueFromDrive();
 }

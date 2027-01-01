@@ -12,7 +12,7 @@
 
 ## 架構概覽
 1. **雲端資料中樞**：Google Sheet `AI_Command_Hub_Log` ＋ Google Apps Script（[`gas/Code.gs`](gas/Code.gs)）。
-2. **本機 Windows 採集器**：零相依 Node.js ESM 腳本（[`collector/`](collector/)），每 10 分鐘自動同步 AGY 額度、`AI_TaskQueue` 與 Claude Code 狀態，內建 PHI 敏感詞過濾。
+2. **本機 Windows 採集器**：零相依 Node.js ESM 腳本（[`collector/`](collector/)），每 5 分鐘自動同步 AGY 額度、`AI_TaskQueue` 與 Claude Code 狀態，內建 PHI 敏感詞過濾。
 3. **iPhone 14 呈現層（混合方案 C）**：
    - **Scriptable Large Widget**（[`ios/scriptable/AI-Command-Hub.js`](ios/scriptable/AI-Command-Hub.js)）：零 Claude 額度消耗、深色毛玻璃風格、整合額度條與最新 AI 回覆清單。
    - **Mobile PWA**（[`web/`](web/)）：支援 GitHub Pages 發佈，點選 Widget 即可標記已完成、歸檔、篩選或切換 Codex 開關。

@@ -236,7 +236,7 @@ test('syncTaskQueueFromDrive 24/7 掃描 Drive：與本機 SHA-256 id 一致、�
   assert.equal(byRef['claude_code:PC-1:s1'].archived, 'FALSE');
 });
 
-test('setupCloudTaskQueueTrigger 重複呼叫只保留 1 個每 10 分鐘觸發器', () => {
+test('setupCloudTaskQueueTrigger 重複呼叫只保留 1 個每 5 分鐘觸發器', () => {
   const gas = createGas({
     scriptProperties: { TASKQUEUE_FOLDER_ID: 'folder-tq-1' },
     driveFolders: { 'folder-tq-1': { folders: { '01_inbox': {}, '02_in_progress': {}, '03_done': {} } } }
@@ -245,7 +245,7 @@ test('setupCloudTaskQueueTrigger 重複呼叫只保留 1 個每 10 分鐘觸發�
   gas.setupCloudTaskQueueTrigger();
   assert.equal(gas.triggers.length, 1);
   assert.equal(gas.triggers[0].getHandlerFunction(), 'syncTaskQueueFromDrive');
-  assert.equal(gas.triggers[0].minutes, 10);
+  assert.equal(gas.triggers[0].minutes, 5);
 });
 
 test('status_feed 缺少 from_actor 欄時自動補上，且 dashboard 回傳流向統計與項目類別', () => {
@@ -275,4 +275,64 @@ test('status_feed 缺少 from_actor 欄時自動補上，且 dashboard 回傳流
 
   const phiRes = upsert(gas, item('tq_phi', { task_ref: 'taskq:c3', from_actor: 'MRN12345678' }));
   assert.equal(phiRes.rejected.length, 1);
+});
+
+test('看板快取：寫入後讀取不開試算表也拿到新資料，fresh=1 略過快取', () => {
+  const gas = createGas();
+  gas.post({ action: 'upsert_status', items: [{ id: 'c1', ai_id: 'claude', status: 'waiting', summary: 'A', updated_at: '2026-12-20T00:00:00Z' }] });
+  assert.equal(gas.get().items[0].status, 'waiting');
+  const marked = gas.post({ action: 'mark_status', id: 'c1', status: 'done', return_dashboard: true });
+  assert.equal(marked.dashboard.items[0].status, 'done');
+  assert.equal(gas.get().items[0].status, 'done');
+
+  gas.raw.status_feed[1][4] = '直接改試算表';
+  assert.equal(gas.get().items[0].summary, 'A');
+  assert.equal(gas.get({ fresh: '1' }).items[0].summary, '直接改試算表');
+});
+
+test('看板超過快取上限時清掉舊快取，讀取仍正確', () => {
+  const gas = createGas();
+  const item = (i, summary) => ({ id: `c${i}`, ai_id: 'claude', status: 'done', summary, updated_at: '2026-12-20T00:00:00Z' });
+  gas.post({ action: 'upsert_status', items: [item(0, '短')] });
+  gas.post({ action: 'upsert_status', items: Array.from({ length: 60 }, (_, i) => item(i, '長'.repeat(900))) });
+  assert.equal(gas.cache.has('dashboard_v1'), false);
+  assert.equal(gas.get().items.length, 60);
+});
+
+test('沒有 token 時不會拿到快取', () => {
+  const gas = createGas();
+  gas.post({ action: 'toggle_ai', ai_id: 'claude', enabled: true });
+  assert.equal(gas.get({ token: 'wrong' }).error, 'UNAUTHORIZED');
+});
+
+test('雲端掃描：沒變的任務卡不重讀也不重寫', () => {
+  const card = { name: '20261230_a.md', content: '---\nto: claude\nhost: PC-1\n---\n內文\n# 標題 A\n不該進快取的內文', mtimeMs: 1000 };
+  const gas = createGas({
+    scriptProperties: { TASKQUEUE_FOLDER_ID: 'root' },
+    driveFolders: { root: { folders: { '01_inbox': { files: [card] }, '02_in_progress': {}, '03_done': {} } } }
+  });
+  assert.equal(gas.syncTaskQueueFromDrive().upserted, 1);
+  assert.ok(![...gas.cache.values()].some((v) => v.includes('不該進快取')));
+  gas.calls.length = 0;
+  assert.equal(gas.syncTaskQueueFromDrive().upserted, 0);
+  assert.equal(card.reads, 1);
+  assert.ok(!gas.calls.includes('write'));
+  assert.equal(gas.get().items[0].summary, '[待領任務] 標題 A');
+
+  card.mtimeMs = 2000;
+  card.content = card.content.replace('標題 A', '標題 B');
+  gas.syncTaskQueueFromDrive();
+  assert.equal(gas.get().items[0].summary, '[待領任務] 標題 B');
+});
+
+test('原任務卡檔名是 .md 但實際為 Google 文件時不讀內容', () => {
+  const now = Date.now();
+  const gas = createGas({
+    scriptProperties: { TASKQUEUE_FOLDER_ID: 'root' },
+    driveFolders: { root: { folders: { '01_inbox': {}, '02_in_progress': {
+      files: [{ name: 't1.md', mimeType: 'application/vnd.google-apps.document', content: '# 亂碼', mtimeMs: now }]
+    }, '03_done': { files: [{ name: 't1_result.md', content: '完成', mtimeMs: now }] } } } }
+  });
+  gas.syncTaskQueueFromDrive();
+  assert.equal(gas.rows()[0].summary, '[已完成] t1');
 });

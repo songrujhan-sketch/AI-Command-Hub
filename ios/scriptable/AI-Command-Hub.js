@@ -29,7 +29,41 @@ function getFileManager() {
   }
 }
 
+/**
+ * 設定與快取在 App 本機另存一份：iCloud 檔案可能被系統移出手機，
+ * 小工具在背景讀不到時會誤顯示範例或「無法連線」。
+ */
+function localPath(name) {
+  const local = FileManager.local();
+  return local.joinPath(local.documentsDirectory(), name);
+}
+
+function readLocalJson(name) {
+  try {
+    return JSON.parse(FileManager.local().readString(localPath(name)));
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalJson(name, data) {
+  try {
+    FileManager.local().writeString(localPath(name), JSON.stringify(data));
+  } catch {
+    // 寫不進去時仍可使用 iCloud 的設定
+  }
+}
+
 async function loadConfig(fm) {
+  const cfg = await loadSharedConfig(fm);
+  if (cfg.gasUrl && cfg.token) {
+    writeLocalJson(CONFIG_FILENAME, cfg);
+    return cfg;
+  }
+  return readLocalJson(CONFIG_FILENAME) || cfg;
+}
+
+async function loadSharedConfig(fm) {
   const dir = fm.documentsDirectory();
   const cfgPath = fm.joinPath(dir, CONFIG_FILENAME);
   if (!fm.fileExists(cfgPath)) {
@@ -87,28 +121,7 @@ async function promptSetupDialog(existingCfg) {
   };
 }
 
-function loadCache(fm) {
-  const dir = fm.documentsDirectory();
-  const cachePath = fm.joinPath(dir, CACHE_FILENAME);
-  if (!fm.fileExists(cachePath)) return null;
-  try {
-    return JSON.parse(fm.readString(cachePath));
-  } catch {
-    return null;
-  }
-}
-
-function saveCache(fm, data) {
-  try {
-    const dir = fm.documentsDirectory();
-    const cachePath = fm.joinPath(dir, CACHE_FILENAME);
-    fm.writeString(cachePath, JSON.stringify(data));
-  } catch {
-    // 忽略快取寫入錯誤
-  }
-}
-
-async function fetchDashboard(cfg, fm) {
+async function fetchDashboard(cfg) {
   if (!cfg.gasUrl || !cfg.token) {
     return {
       ok: true,
@@ -201,20 +214,24 @@ async function fetchDashboard(cfg, fm) {
   const sep = cfg.gasUrl.includes('?') ? '&' : '?';
   const url = `${cfg.gasUrl}${sep}action=dashboard&token=${encodeURIComponent(cfg.token)}`;
   let apiError = '';
-  try {
-    const req = new Request(url);
-    req.timeoutInterval = 12;
-    const data = await req.loadJSON();
-    if (data && data.ok) {
-      saveCache(fm, data);
-      return data;
+  // GAS 冷啟動偶爾逾時，重試一次；總時間要短於 iOS 給小工具的執行時間
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const req = new Request(url);
+      req.timeoutInterval = 10;
+      const data = await req.loadJSON();
+      if (data && data.ok) {
+        writeLocalJson(CACHE_FILENAME, data);
+        return data;
+      }
+      apiError = data && data.error ? String(data.error) : 'API 回傳異常';
+      if (apiError === 'UNAUTHORIZED') break;
+    } catch (err) {
+      apiError = err && err.message ? String(err.message) : '網路連線逾時';
     }
-    apiError = data && data.error ? String(data.error) : 'API 回傳異常';
-  } catch (err) {
-    apiError = err && err.message ? String(err.message) : '網路連線逾時';
   }
 
-  const cached = loadCache(fm);
+  const cached = readLocalJson(CACHE_FILENAME);
   if (cached) {
     return { ...cached, isCached: true };
   }
@@ -523,7 +540,7 @@ function buildWidget(data, cfg) {
   const widget = new ListWidget();
   widget.backgroundColor = new Color('#222220');
   widget.setPadding(12, 14, 10, 14);
-  widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  widget.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
   if (cfg.pwaUrl) {
     widget.url = cfg.pwaUrl;
   }
@@ -583,7 +600,7 @@ function buildWidget(data, cfg) {
   const aGw = findQuota(data.quotas, 'agy_gemini_weekly');
   const a3w = findQuota(data.quotas, 'agy_3p_weekly');
   const agyTime = getLatestQuotaTime([aG5, aGw, a3w]);
-  const syncPrefix = data.isDemo ? '範例' : data.isCached ? '快取' : '更新於';
+  const syncPrefix = data.isDemo ? '範例' : data.isCached ? '離線' : '更新於';
   const agyStatus = agyTime
     ? `${syncPrefix} ${formatShortTime(agyTime)} ↻`
     : `${syncPrefix} ${formatShortTime(data.generated_at)} ↻`;
@@ -719,7 +736,7 @@ async function run() {
     }
   }
 
-  const data = await fetchDashboard(cfg, fm);
+  const data = await fetchDashboard(cfg);
   const widget = buildWidget(data, cfg);
 
   if (inWidget) {
