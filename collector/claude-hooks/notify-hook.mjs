@@ -48,6 +48,8 @@ async function main() {
   }
 
   const cwdName = hookPayload.cwd ? path.basename(hookPayload.cwd) : 'Claude Code';
+  // 背景工具在暫存資料夾（Temp/te-side-xxxx）開的對話，不是使用者的對話，不回報
+  if (cwdName.startsWith('te-side-')) return;
   let status = 'waiting';
   let defaultMsg = `${cwdName} 等待你的回覆`;
 
