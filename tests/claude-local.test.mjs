@@ -69,6 +69,8 @@ test('多個 session 各自保留狀態；不需回覆的通知不會改成等�
     fire('notification', { session_id: 's1', notification_type: 'auth_success', message: 'ok' });
     fire('notification', { session_id: 's3', notification_type: 'permission_prompt', message: '需要權限' });
 
+    for (const event of ['prompt', 'notification', 'stop']) fire(event, { session_id: 'bg', cwd: 'C:/Temp/te-side-05xt9mi5' });
+
     const statePath = path.join(home, '.ai-command-hub', 'claude-state.json');
     const res = await readClaudeLocalState(statePath, 'TEST-HOST');
     const host = os.hostname();
